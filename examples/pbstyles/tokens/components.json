@@ -1,0 +1,120 @@
+{
+  "component": {
+    "frame": {
+      "radius": {
+        "$type": "dimension",
+        "$ref": "#/rounded/8/$value"
+      },
+      "outline": {
+        "$type": "border",
+        "$value": {
+          "color": "{color.primary.300}",
+          "width": "{stroke.2}",
+          "style": "solid"
+        }
+      }
+    },
+    "button": {
+      "$description": "Оформление основной кнопки для примера Tokenbook.",
+      "fill": {
+        "$type": "color",
+        "$value": "{color.primary.300}"
+      },
+      "label": {
+        "$type": "color",
+        "$value": "{color.text.contrast}"
+      },
+      "padding": {
+        "$type": "dimension",
+        "$value": {
+          "value": 0.75,
+          "unit": "rem"
+        }
+      },
+      "typography": {
+        "$type": "typography",
+        "$value": {
+          "fontFamily": "{font.family.sans}",
+          "fontSize": "{font.size.16}",
+          "fontWeight": "{font.weight.regular}",
+          "lineHeight": "{font.leading.normal}",
+          "letterSpacing": {
+            "value": 0,
+            "unit": "px"
+          }
+        }
+      },
+      "legacyFill": {
+        "$type": "color",
+        "$value": "{component.button.fill}",
+        "$deprecated": "Используйте component.button.fill."
+      },
+      "$extends": "{component.frame}"
+    },
+    "banner": {
+      "background": {
+        "$type": "gradient",
+        "$value": [
+          {
+            "color": "{color.primary.300}",
+            "position": 0
+          },
+          {
+            "color": "{color.demo.vivid}",
+            "position": 1
+          }
+        ]
+      }
+    }
+  },
+  "color": {
+    "demo": {
+      "vivid": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "display-p3",
+          "components": [
+            0.32,
+            0.24,
+            0.85
+          ]
+        }
+      }
+    }
+  },
+  "motion": {
+    "duration": {
+      "standard": {
+        "$type": "duration",
+        "$value": {
+          "value": 180,
+          "unit": "ms"
+        }
+      }
+    },
+    "easing": {
+      "standard": {
+        "$type": "cubicBezier",
+        "$value": [
+          0.2,
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    "transition": {
+      "fade": {
+        "$type": "transition",
+        "$value": {
+          "duration": "{motion.duration.standard}",
+          "timingFunction": "{motion.easing.standard}",
+          "delay": {
+            "value": 0,
+            "unit": "ms"
+          }
+        }
+      }
+    }
+  }
+}

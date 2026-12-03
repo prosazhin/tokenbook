@@ -1,0 +1,6 @@
+dist
+.tokenbook
+tokenbook-static*
+examples/*/tokens
+package-lock.json
+examples/*/changelog

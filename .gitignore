@@ -147,3 +147,14 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# tokenbook
+dist/
+.tokenbook/
+tokenbook-static*/
+.next/
+out/
+.eslintcache
+.DS_Store
+.claude/launch.json
+.claude/settings.local.json

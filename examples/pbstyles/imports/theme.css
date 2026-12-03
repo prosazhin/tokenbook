@@ -1,0 +1,8 @@
+:root {
+  --demo-space-inline: 12px;
+  --demo-surface: #f8fafc;
+}
+
+[data-theme='dark'] {
+  --demo-surface: #0f172a;
+}

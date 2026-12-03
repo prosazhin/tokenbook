@@ -1,0 +1,112 @@
+'use client';
+
+import { Badge, Button } from '@prosazhin/pbcomponents';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import type { GenerateWrite } from '../core/edit.ts';
+import { GENERATE_FORMATS } from '../core/features.ts';
+import { getEditMessages } from '../i18n-edit.ts';
+import { editRequest } from './edit-request.ts';
+import { useEdit } from './EditContext.tsx';
+import { GenerateFields, Group, type GenerateItem } from './form-parts.tsx';
+
+const FORMATS = GENERATE_FORMATS;
+
+/**
+ * Режим правки: те же настройки файлов стилей, что на странице «Настройки», — включить формат,
+ * указать путь и сохранить файлы прямо на странице «CSS».
+ */
+const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
+  const edit = useEdit();
+  const router = useRouter();
+  const [value, setValue] = useState(items);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<GenerateWrite | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!edit) return null;
+  const all = getEditMessages(edit);
+  const t = all.settingsPage;
+  const clean = value.map((item) => ({ ...item, path: item.path.trim() }));
+  const dirty = JSON.stringify(clean) !== JSON.stringify(items);
+  const filled = clean.some((item) => item.path !== '');
+
+  /** Один проход без промежуточных состояний: кнопка в загрузке, пока пишутся настройки и файлы; страница обновляется один раз в конце. */
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (dirty) {
+        await editRequest(edit.endpoint, {
+          action: 'settings-patch',
+          patch: { generate: clean },
+        });
+      }
+      setResult(await editRequest<GenerateWrite>(edit.endpoint, { action: 'generate' }));
+      router.refresh();
+    } catch (caught) {
+      setError((caught as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const shownError = error;
+
+  return (
+    <Group
+      title={t.generateGroup}
+      hint={t.generateHint}
+    >
+      <div className='tb:flex tb:flex-col tb:gap-y-12'>
+        <GenerateFields
+          formats={FORMATS}
+          value={value}
+          onChange={setValue}
+          text={{
+            formats: t.generateFormats,
+            hints: t.generateFormatHints,
+            path: t.generatePath,
+            examples: t.generatePathExample,
+          }}
+        />
+        {result && (
+          <div className='tb:flex tb:flex-wrap tb:gap-8'>
+            {result.files.map((file) => (
+              <Badge
+                key={file.format}
+                size='xs'
+                color={file.changed ? 'success' : 'secondary'}
+                theme='light'
+              >
+                {t.generateFormats[file.format as keyof typeof t.generateFormats]}:{' '}
+                {file.changed ? all.edit.regenUpdated : all.edit.regenSame}
+              </Badge>
+            ))}
+          </div>
+        )}
+        {shownError && (
+          <span
+            role='alert'
+            className='tb:text-t14 tb:text-danger-300'
+          >
+            {shownError}
+          </span>
+        )}
+        <div>
+          <Button
+            size='m'
+            color='primary'
+            loading={busy}
+            disabled={!filled && !dirty}
+            onClick={() => void run()}
+            className='tb:w-auto!'
+          >
+            {t.save}
+          </Button>
+        </div>
+      </div>
+    </Group>
+  );
+};
+
+export default GenerateSave;

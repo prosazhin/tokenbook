@@ -1,0 +1,9 @@
+.demo-button {
+  color: var(--component-button-label);
+  background: var(--component-button-fill);
+  border: var(--component-button-outline);
+  border-radius: var(--component-button-radius);
+  padding: var(--component-button-padding);
+  gap: 8px;
+  transition: var(--motion-transition-fade);
+}

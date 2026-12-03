@@ -1,0 +1,388 @@
+/* Стили tokenbook собираются с префиксом tb:, чтобы не конфликтовать с Tailwind сайта,
+   в который встраивается документация. Тема — pbstyles. */
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme) prefix(tb);
+@import 'tailwindcss/utilities.css' layer(utilities) prefix(tb);
+@import '@prosazhin/pbstyles/styles/tailwind/theme.css';
+
+@source '../ui';
+@source '../next';
+
+@layer base {
+  .tb-root,
+  .tb-root *,
+  .tb-root ::before,
+  .tb-root ::after {
+    box-sizing: border-box;
+  }
+
+  .tb-root :where(h1, h2, h3, h4, p, ul, ol, figure, dl, dd) {
+    margin: 0;
+    padding: 0;
+  }
+
+  .tb-root :where(ul, ol) {
+    list-style: none;
+  }
+
+  .tb-root :where(a) {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .tb-root :where(button) {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-align: inherit;
+  }
+
+  /* Фокус с клавиатуры: то же кольцо, что у кнопок pbcomponents. */
+  .tb-root :where(a, button, select, [role='tab'], summary):focus-visible {
+    outline: 4px solid var(--theme-color-outline-primary);
+    outline-offset: 0;
+  }
+
+  .tb-root :where(table) {
+    border-collapse: collapse;
+    width: 100%;
+  }
+
+  .tb-root :where(code) {
+    font-family: var(--tb-font-mono);
+  }
+
+  body.tb-root {
+    margin: 0;
+    min-height: 100vh;
+    font-family: var(--tb-font-sans);
+    color: var(--theme-color-text-primary);
+    background: var(--theme-color-basic-0);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+.tb-checker {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #e5e7eb 25%, transparent 25%),
+    linear-gradient(-45deg, #e5e7eb 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e5e7eb 75%),
+    linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+  background-size: 12px 12px;
+  background-position:
+    0 0,
+    0 6px,
+    6px -6px,
+    -6px 0;
+}
+
+/* Ссылка «К содержимому»: видна только при фокусе с клавиатуры, первая в порядке обхода. */
+.tb-skip {
+  position: absolute;
+  left: -9999px;
+  z-index: 50;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--theme-color-text-primary);
+  background: var(--theme-color-basic-0);
+  border: 1px solid var(--theme-color-secondary-200);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+
+  &:focus-visible {
+    position: fixed;
+    top: calc(var(--tb-top) + 8px);
+    left: 8px;
+  }
+}
+
+/* Меню в колонке прокручивается отдельно: тонкая полоса вместо системной. */
+.tb-scroll-y {
+  scrollbar-width: thin;
+  scrollbar-color: var(--theme-color-secondary-200) transparent;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+
+/* Лента меню на мобильных: край растворяется, показывая, что есть что прокручивать. */
+/* Вкладки, которые на узком экране прокручиваются: правый край растворяется. */
+.tb-fade-end {
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+
+  & [role='tablist'] {
+    padding-right: 24px;
+  }
+}
+
+.tb-ribbon {
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 16px,
+    #000 calc(100% - 24px),
+    transparent
+  );
+}
+
+/* Правило из rules/*.md: карточка с тонкой рамкой, значок и заголовок сверху, без цветных полос. */
+.tb-rule {
+  /*
+   * Правило везде выглядит одинаково: тонированная плашка без рамки и полосы, со значком флажка слева
+   * (как callout в Notion и в дизайн-системах госсервисов). Цвет несут фон и значок, текст — обычный.
+   */
+  @apply tb:bg-secondary-100 tb:relative tb:rounded-12 tb:py-14 tb:pr-16 tb:pl-44 tb:desktop:pr-20;
+
+  &::before {
+    content: '';
+    @apply tb:bg-primary-400 tb:absolute tb:top-16 tb:left-16 tb:size-16;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v1.5M3 21v-6m0 0 2.77-.693a9 9 0 0 1 6.208.682l.108.054a9 9 0 0 0 6.086.71l3.114-.732a48.524 48.524 0 0 1-.005-10.499l-3.11.732a9 9 0 0 1-6.085-.711l-.108-.054a9 9 0 0 0-6.208-.682L3 4.5M3 15V4.5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  & .tb-prose {
+    @apply tb:text-t14 tb:max-w-none;
+  }
+}
+
+/* Режим правки: справа от карточки — место под кнопку «Редактировать», чтобы она не перекрывала текст. */
+.tb-rule-slot > .tb-rule {
+  @apply tb:pr-40;
+}
+
+/*
+ * Плитки токенов: на странице токенов их сотни, и одни и те же длинные строки классов в каждой
+ * удваивали вес HTML и данных страницы. Здесь — короткие имена; утилиты рядом по-прежнему сильнее.
+ */
+@layer components {
+  .tb-tile {
+    @apply tb:border-secondary-200 tb:hover:border-primary-300 tb:flex tb:h-full tb:w-full tb:flex-col tb:gap-y-10 tb:rounded-12 tb:border tb:p-8 tb:text-left tb:transition-colors tb:duration-150;
+  }
+  .tb-tile-stage {
+    @apply tb:flex tb:min-h-96 tb:items-center tb:justify-center tb:overflow-hidden tb:rounded-8;
+  }
+  .tb-tile-body {
+    @apply tb:flex tb:min-w-0 tb:flex-col tb:gap-y-2 tb:px-4 tb:pb-4;
+  }
+  .tb-tile-name {
+    @apply tb:text-tm14 tb:text-text-primary tb:break-words;
+  }
+  .tb-tile-value {
+    @apply tb:text-t12 tb:text-text-primary tb:break-words;
+  }
+  .tb-var {
+    @apply tb:text-t12 tb:text-text-primary tb:break-all;
+  }
+  /* Образец цвета: заливка, ступень сверху, ссылка и значение снизу. */
+  .tb-swatch {
+    @apply tb:relative tb:flex tb:min-h-72 tb:w-full tb:flex-col tb:gap-y-4 tb:overflow-hidden tb:rounded-12 tb:p-10 tb:pb-6 tb:text-left;
+  }
+  .tb-swatch-fill {
+    @apply tb:absolute tb:inset-0 tb:rounded-12;
+    /* Тонкая граница, чтобы светлый образец не сливался с фоном; на тёмном цвете — светлая. */
+    box-shadow: inset 0 0 0 1px rgb(15 23 42 / 0.08);
+  }
+  .tb-swatch-fill.tb-swatch-dark {
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  }
+  .tb-swatch-meta {
+    @apply tb:relative tb:flex tb:flex-col tb:text-[11px] tb:leading-[14px];
+  }
+}
+
+/* Ссылка в тексте — одна на весь сайт: синяя с подчёркиванием, при наведении красная и без подчёркивания. */
+@layer components {
+  .tb-link,
+  .tb-prose :where(a) {
+    @apply tb:text-primary-400 tb:hover:text-danger-400 tb:underline tb:underline-offset-4 tb:transition-colors tb:duration-150 tb:hover:no-underline;
+  }
+}
+
+/* Прокрутка поиска: полоса в 6px всегда занимает своё место, но вынесена за край списка; цвет проявляется при наведении — список не двигается. */
+.tb-scroll {
+  scrollbar-gutter: stable;
+  margin-right: -6px;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: transparent;
+    border-radius: 3px;
+    transition: background-color 150ms;
+  }
+  &:hover::-webkit-scrollbar-thumb {
+    background: var(--theme-color-secondary-200);
+  }
+}
+
+/* Firefox не знает ::-webkit-scrollbar: тонкая полоса стандартным свойством. */
+@supports (-moz-appearance: none) {
+  .tb-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    margin-right: -8px;
+
+    &:hover {
+      scrollbar-color: var(--theme-color-secondary-200) transparent;
+    }
+  }
+}
+
+/* Текст правил из rules/*.md. */
+.tb-prose {
+  @apply tb:text-t16 tb:text-text-primary tb:max-w-720;
+
+  & > * + * {
+    @apply tb:mt-12;
+  }
+  & :where(h1, h2, h3, h4, h5, h6) {
+    @apply tb:text-tm16 tb:text-text-primary tb:mt-24;
+  }
+  & > :where(h1, h2, h3, h4, h5, h6):first-child {
+    @apply tb:mt-0;
+  }
+  & :where(p, li) {
+    @apply tb:text-text-primary;
+  }
+  & :where(strong) {
+    @apply tb:text-text-primary tb:font-medium;
+  }
+  & :where(ul, ol) {
+    @apply tb:flex tb:flex-col tb:gap-y-6 tb:pl-20;
+  }
+  & :where(ul) {
+    list-style: disc;
+  }
+  & :where(ol) {
+    list-style: decimal;
+  }
+  /* Код в тексте (значения, имена) — просто жирнее текста, без фона. Ссылка на токен — обычная ссылка сайта. */
+  & :where(code) {
+    @apply tb:text-text-primary tb:font-medium;
+    font-family: inherit;
+  }
+  & :where(a > code) {
+    @apply tb:font-medium;
+    color: inherit;
+  }
+  & :where(pre) {
+    @apply tb:bg-secondary-100 tb:overflow-x-auto tb:rounded-12 tb:p-16;
+  }
+  & :where(pre code) {
+    @apply tb:inline tb:rounded-none tb:bg-transparent tb:p-0 tb:font-regular;
+    font-family: var(--tb-font-mono);
+  }
+  & :where(blockquote) {
+    @apply tb:border-secondary-200 tb:border-l-2 tb:pl-16;
+  }
+  & :where(table) {
+    @apply tb:text-t14;
+  }
+  & :where(th, td) {
+    @apply tb:border-secondary-200 tb:border-b tb:px-12 tb:py-8 tb:text-left;
+  }
+  /* Значки «Можно» и «Нельзя» — Heroicons 16/solid (check, x-mark), мельче текста заголовка и в цвет статуса. */
+  & .tb-rule-do::before,
+  & .tb-rule-dont::before {
+    content: '';
+    @apply tb:mr-6 tb:inline-block tb:size-14 tb:align-[-1px];
+    background-color: currentColor;
+    mask: var(--tb-rule-icon) center / contain no-repeat;
+  }
+  & .tb-rule-do::before {
+    --tb-rule-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='black'%3E%3Cpath d='M12.416 3.376a.75.75 0 0 1 .208 1.04l-5 7.5a.75.75 0 0 1-1.154.114l-3-3a.75.75 0 0 1 1.06-1.06l2.353 2.353 4.493-6.74a.75.75 0 0 1 1.04-.207Z'/%3E%3C/svg%3E");
+    @apply tb:text-success-400;
+  }
+  & .tb-rule-dont::before {
+    --tb-rule-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='black'%3E%3Cpath d='M5.28 4.22a.75.75 0 0 0-1.06 1.06L6.94 8l-2.72 2.72a.75.75 0 1 0 1.06 1.06L8 9.06l2.72 2.72a.75.75 0 1 0 1.06-1.06L9.06 8l2.72-2.72a.75.75 0 0 0-1.06-1.06L8 6.94 5.28 4.22Z'/%3E%3C/svg%3E");
+    @apply tb:text-danger-400;
+  }
+  & .tb-rule-do + :where(ul, ol) li::marker {
+    @apply tb:text-success-400;
+  }
+  & .tb-rule-dont + :where(ul, ol) li::marker {
+    @apply tb:text-danger-400;
+  }
+}
+
+/* Демонстрация анимации: точка едет, пока курсор над карточкой токена. */
+.tb-motion-trigger:hover .tb-motion-dot,
+.tb-motion-trigger:focus-visible .tb-motion-dot,
+.tb-motion-trigger:has(:focus-visible) .tb-motion-dot {
+  left: calc(100% - 20px);
+}
+
+/* Готовая анимация токена (`animation: show 300ms …`) играет, пока курсор над карточкой. */
+.tb-motion-trigger:hover .tb-anim-box,
+.tb-motion-trigger:focus-visible .tb-anim-box,
+.tb-motion-trigger:has(:focus-visible) .tb-anim-box {
+  animation: var(--tb-anim);
+}
+
+/* Подпункты раздела в меню раскрываются плавно: строка грида растёт от 0fr до 1fr. */
+.tb-nav-expand {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: tb-nav-expand 240ms ease-out;
+
+  & > * {
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
+@keyframes tb-nav-expand {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tb-nav-expand {
+    animation: none;
+  }
+}
+
+/* Смена темы: на 240 мс все цвета идут с одной скоростью и без задержек, поэтому фон, текст и рамки не расходятся. */
+:root[data-tb-theme-switch] :is(.tb-root, .tb-root *, .tb-root ::before, .tb-root ::after) {
+  transition-property:
+    background-color, border-color, color, fill, stroke, outline-color, text-decoration-color,
+    box-shadow !important;
+  transition-duration: 180ms !important;
+  transition-delay: 0s !important;
+  transition-timing-function: ease-out !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-tb-theme-switch] :is(.tb-root, .tb-root *, .tb-root ::before, .tb-root ::after) {
+    transition: none !important;
+  }
+}
+
+/* Логотип проекта: светлый и тёмный варианты, виден тот, что подходит теме сайта. */
+.tb-logo-dark {
+  display: none;
+}
+:root[data-theme='dark'] .tb-logo-dark {
+  display: block;
+}
+:root[data-theme='dark'] .tb-logo-light {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .tb-logo-dark {
+    display: block;
+  }
+  :root:not([data-theme='light']) .tb-logo-light {
+    display: none;
+  }
+}

@@ -1,0 +1,107 @@
+{
+  "format": 1,
+  "name": "Демо 1.0",
+  "date": "2026-12-03",
+  "from": {
+    "title": "pbstyles",
+    "label": "Демо 0.9",
+    "count": 293
+  },
+  "to": {
+    "title": "pbstyles",
+    "label": "Демо 1.0",
+    "count": 293
+  },
+  "added": [
+    {
+      "id": "motion.transition.fade",
+      "type": "transition",
+      "cssVar": "--motion-transition-fade",
+      "values": {
+        "light": {
+          "css": "180ms cubic-bezier(0.2, 0, 0, 1) 0ms"
+        },
+        "dark": {
+          "css": "180ms cubic-bezier(0.2, 0, 0, 1) 0ms"
+        }
+      }
+    }
+  ],
+  "removed": [
+    {
+      "id": "motion.transition.instant",
+      "type": "transition",
+      "cssVar": "--motion-transition-instant",
+      "values": {
+        "light": {
+          "css": "180ms cubic-bezier(0.2, 0, 0, 1) 0ms"
+        },
+        "dark": {
+          "css": "180ms cubic-bezier(0.2, 0, 0, 1) 0ms"
+        }
+      }
+    }
+  ],
+  "changed": [
+    {
+      "id": "component.button.fill",
+      "cssVar": "--component-button-fill",
+      "changes": [
+        {
+          "mode": "light",
+          "before": {
+            "css": "#bfdbfe",
+            "ref": "color.primary.200"
+          },
+          "after": {
+            "css": "#2563eb",
+            "ref": "color.primary.300"
+          }
+        },
+        {
+          "mode": "dark",
+          "before": {
+            "css": "#1e40af",
+            "ref": "color.primary.200"
+          },
+          "after": {
+            "css": "#60a5fa",
+            "ref": "color.primary.300"
+          }
+        }
+      ]
+    },
+    {
+      "id": "component.button.legacyFill",
+      "cssVar": "--component-button-legacyFill",
+      "changes": [
+        {
+          "mode": "light",
+          "before": {
+            "css": "#bfdbfe",
+            "ref": "component.button.fill"
+          },
+          "after": {
+            "css": "#2563eb",
+            "ref": "component.button.fill"
+          }
+        },
+        {
+          "mode": "dark",
+          "before": {
+            "css": "#1e40af",
+            "ref": "component.button.fill"
+          },
+          "after": {
+            "css": "#60a5fa",
+            "ref": "component.button.fill"
+          }
+        }
+      ],
+      "deprecated": {
+        "before": false,
+        "after": "Используйте component.button.fill."
+      }
+    }
+  ]
+}

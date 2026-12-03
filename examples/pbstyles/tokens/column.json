@@ -1,0 +1,8 @@
+{
+  "column": {
+    "$type": "number",
+    "5": { "$value": 5 },
+    "6": { "$value": 6 },
+    "8": { "$value": 8 }
+  }
+}
