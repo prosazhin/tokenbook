@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a problem with Tokenbook.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Tokenbook version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the command or page where the problem occurs. If possible, link a small project or share the relevant config and token files.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Describe what you expected and what happened. Add an error message or screenshot if it helps.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your OS, Node.js version, and Next.js version if applicable.

@@ -186,6 +186,8 @@ npx playwright install --only-shell chromium
 npm run test:browser
 ```
 
+To report an issue or open a pull request, see the [contribution guide](https://github.com/prosazhin/tokenbook/blob/main/CONTRIBUTING.md).
+
 ## Related projects
 
 - [pbstyles](https://github.com/prosazhin/pbstyles) — base styles and tokens.
