@@ -1,5 +1,1 @@
 blank_issues_enabled: true
-contact_links:
-  - name: Report a vulnerability privately
-    url: https://github.com/prosazhin/tokenbook/security/advisories/new
-    about: Use GitHub's private reporting form for security issues.
