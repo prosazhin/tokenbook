@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, lstatSync, readFileSync, statSync, symlinkSync, utimesSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { checkTokens } from '../src/core/check.ts';
 import { environment, parseEnvFile } from '../src/core/env.ts';
@@ -11,6 +11,7 @@ import {
   deleteToken,
   readRule,
   readToken,
+  RuleRevisionError,
   saveLogo,
   tokenCreateOptions,
   updateToken,
@@ -27,7 +28,12 @@ import {
 } from '../src/core/json-edit.ts';
 import { generateFile } from '../src/core/css.ts';
 import { buildModel, loadConfig, loadTokenbook } from '../src/core/load.ts';
-import { readSettings, writeSettings } from '../src/core/settings.ts';
+import {
+  patchSettings,
+  readSettings,
+  SettingsRevisionError,
+  writeSettings,
+} from '../src/core/settings.ts';
 import { parseInput, valueInput } from '../src/core/token-input.ts';
 import { modelTokens } from '../src/core/tree.ts';
 import { renderPage } from '../src/ui/markdown.ts';
@@ -162,6 +168,20 @@ describe('rules', () => {
     const source = join(dir, 'tokenbook.config.json');
     assert.equal((await writeRule(source, 'space', '  \n')).created, false);
     assert.equal((await readRule(source, 'space')).exists, false);
+  });
+
+  it('rejects a stale rule draft after a concurrent edit or creation', async () => {
+    const dir = await fixture(files);
+    const source = join(dir, 'tokenbook.config.json');
+    for (const key of ['index', 'new']) {
+      const expected = await readRule(source, key);
+      await writeRule(source, key, 'Saved in another tab', undefined, expected);
+      await assert.rejects(
+        writeRule(source, key, 'Stale draft', undefined, expected),
+        RuleRevisionError
+      );
+      assert.equal(read(dir, `rules/${key}.md`), 'Saved in another tab\n');
+    }
   });
 
   it('refuses keys that leave the rules folder', async () => {
@@ -699,19 +719,20 @@ describe('token editing', () => {
   for (const updated of ['color.black.md', 'color.ink.md']) {
     it(`keeps an external change to ${updated} during rule rollback`, async (t) => {
       const dir = await fixture({ ...files, 'rules/color.black.md': 'Original rule' });
-      const mkdir = fs.mkdir;
-      const mock = t.mock.method(fs, 'mkdir', async (...args: Parameters<typeof mkdir>) => {
-        if (args[0] === join(dir, 'tokenbook-changes')) {
+      const journal = join(await fs.realpath(dir), 'tokenbook-changes');
+      const link = fs.link;
+      const mock = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+        if (dirname(String(args[1])) === journal) {
           await fs.writeFile(join(dir, 'rules', updated), 'External rule');
           throw new Error('Cannot write journal');
         }
-        return mkdir(...args);
+        return link(...args);
       });
       syncBuiltinESMExports();
       try {
         await assert.rejects(
           updateToken(join(dir, 'tokenbook.config.json'), 'color.black', 'color', { name: 'ink' }),
-          /Cannot write journal.*could not be restored.*color.black.md/
+          new RegExp(`Cannot write journal.*could not be restored.*${updated}`)
         );
       } finally {
         mock.mock.restore();
@@ -719,9 +740,9 @@ describe('token editing', () => {
       }
       assert.equal(read(dir, `rules/${updated}`), 'External rule');
       if (updated === 'color.black.md') {
-        assert.equal(read(dir, 'rules/color.ink.md'), 'Original rule');
+        assert.equal(existsSync(join(dir, 'rules/color.ink.md')), false);
       } else {
-        assert.equal(existsSync(join(dir, 'rules/color.black.md')), false);
+        assert.equal(read(dir, 'rules/color.black.md'), 'Original rule');
       }
       assert.equal(read(dir, 'tokens/a.json'), tokens);
     });
@@ -737,7 +758,7 @@ describe('token editing', () => {
     });
     await assert.rejects(
       updateToken(join(dir, 'tokenbook.config.json'), 'color.black', 'color', { name: 'ink' }),
-      { code: 'EEXIST' }
+      { code: 'ENOTDIR' }
     );
     assert.equal(read(dir, 'rules/color.black.md'), original);
     assert.equal(read(dir, 'pages/intro.md'), original);
@@ -799,11 +820,82 @@ describe('token editing', () => {
       updateToken(join(dir, 'tokenbook.config.json'), 'color.white', 'color', {
         values: { 'tokens/a.json': '#f8fafc', 'themes/dark.json': '#eee' },
       }),
-      /EEXIST/
+      { code: 'ENOTDIR' }
     );
     assert.equal(read(dir, 'tokens/a.json'), tokens);
     assert.equal(read(dir, 'themes/dark.json'), dark);
     assert.equal(read(dir, 'tokenbook-changes'), 'Existing file');
+  });
+
+  it('restores the original bytes even when another process writes through the old file descriptor', async (t) => {
+    const dir = await fixture(files);
+    const file = join(dir, 'tokens/a.json');
+    const original = await fs.readFile(file);
+    const handle = await fs.open(file, 'r+');
+    const journal = join(await fs.realpath(dir), 'tokenbook-changes');
+    const link = fs.link;
+    const mock = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+      if (dirname(String(args[1])) === journal) {
+        await handle.truncate(0);
+        await handle.write('edited through an old descriptor');
+        throw new Error('test journal failure');
+      }
+      return link(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        updateToken(join(dir, 'tokenbook.config.json'), 'space.4', 'dimension', {
+          values: { 'tokens/a.json': '12px' },
+        }),
+        /test journal failure/
+      );
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+      await handle.close();
+    }
+    assert.deepEqual(await fs.readFile(file), original);
+    const captured = (await fs.readdir(join(dir, 'tokens'))).find((name) =>
+      name.endsWith('.tokenbook.prior')
+    );
+    assert.ok(captured);
+    assert.equal(
+      await fs.readFile(join(dir, 'tokens', captured), 'utf8'),
+      'edited through an old descriptor'
+    );
+    assert.deepEqual(
+      (await fs.readdir(join(dir, '.tokenbook'))).filter((file) => file !== 'write-revision'),
+      []
+    );
+  });
+
+  it('rolls back the edit and journal if a new glob match appears during journal publication', async (t) => {
+    const dir = await fixture(files);
+    const root = await fs.realpath(dir);
+    const external = join(dir, 'tokens/new.json');
+    const { link, writeFile } = fs;
+    const mock = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+      await link(...args);
+      if (dirname(String(args[1])) === join(root, 'tokenbook-changes')) {
+        await writeFile(external, '{"extra":{"$type":"number","$value":1}}');
+      }
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        updateToken(join(dir, 'tokenbook.config.json'), 'space.4', 'dimension', {
+          values: { 'tokens/a.json': '12px' },
+        }),
+        /list of token files changed while saving/
+      );
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(read(dir, 'tokens/a.json'), tokens);
+    assert.ok(existsSync(external));
+    assert.deepEqual(await fs.readdir(join(dir, 'tokenbook-changes')), []);
   });
 
   it('rejects new errors in dependent tokens and allows existing unrelated errors', async () => {
@@ -1293,7 +1385,7 @@ describe('token creation and deletion', () => {
     }
     assert.equal(read(dir, 'tokens.json'), before);
     assert.equal(read(dir, 'dependency.json'), read(dir, 'replacement.json'));
-    assert.equal(existsSync(join(dir, 'tokenbook-changes')), false);
+    assert.deepEqual(await fs.readdir(join(dir, 'tokenbook-changes')), []);
   });
 
   it('requires complete composite values for creation and protects previously complete tokens', async () => {
@@ -1700,6 +1792,65 @@ describe('token creation and deletion', () => {
 });
 
 describe('settings', () => {
+  it('rejects a stale form after a settings patch and returns the saved form for the next edit', async () => {
+    const dir = await fixture(files);
+    const source = join(dir, 'tokenbook.config.json');
+    const stale = await readSettings(source);
+    await patchSettings(source, { title: 'Saved from another tab' });
+    await assert.rejects(
+      writeSettings(source, { ...stale, description: 'Draft description' }, undefined, stale),
+      SettingsRevisionError
+    );
+    const current = await readSettings(source);
+    assert.equal(current.title, 'Saved from another tab');
+    assert.equal(current.description, '');
+    const saved = await writeSettings(
+      source,
+      { ...current, description: ' Saved description ' },
+      undefined,
+      current
+    );
+    assert.deepEqual(saved, await readSettings(source));
+    const next = await writeSettings(source, { ...saved, title: 'New title' }, undefined, saved);
+    assert.equal(next.title, 'New title');
+    assert.equal(next.description, 'Saved description');
+  });
+
+  it('rolls back the config when a validated theme is replaced during publication', async (t) => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['tokens.json'] },
+      'tokens.json': { size: { $type: 'number', $value: 1 } },
+      'dark.json': { size: { $value: 2 } },
+    });
+    const file = join(dir, 'tokenbook.config.json');
+    const original = await fs.readFile(file);
+    const target = await fs.realpath(file);
+    const theme = join(dir, 'dark.json');
+    const settings = await readSettings(file);
+    const { link, writeFile } = fs;
+    const mock = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+      await link(...args);
+      if (args[1] === target && String(args[0]).endsWith('.tokenbook.tmp')) {
+        await writeFile(theme, 'external edit');
+      }
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        writeSettings(file, {
+          ...settings,
+          themes: [{ name: 'dark', files: ['dark.json'], surface: '' }],
+        }),
+        /The file changed while saving: .*dark.json/
+      );
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(await fs.readFile(file), original);
+    assert.equal(await fs.readFile(theme, 'utf8'), 'external edit');
+  });
+
   it('reads the config as a form', async () => {
     const dir = await fixture(files);
     const settings = await readSettings(join(dir, 'tokenbook.config.json'));
@@ -1863,6 +2014,44 @@ describe('settings', () => {
 });
 
 describe('context files on disk', () => {
+  it('refuses to publish over the source tokens and leaves the entire export untouched', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['tokens.json'], output: '.' },
+      'tokens.json': tokens,
+      'llms.txt': 'Existing context\n',
+    });
+    await assert.rejects(
+      writeContext(join(dir, 'tokenbook.config.json')),
+      /output would overwrite or become a project input/
+    );
+    assert.equal(read(dir, 'tokens.json'), tokens);
+    assert.equal(read(dir, 'llms.txt'), 'Existing context\n');
+    assert.equal(existsSync(join(dir, 'llms-full.txt')), false);
+  });
+
+  it('rolls back context files already published when the next write fails', async (t) => {
+    const dir = await fixture({ ...files, 'tokenbook-static/llms.txt': 'Existing context\n' });
+    const blocked = join(await fs.realpath(dir), 'tokenbook-static', 'tokens.md');
+    const { link } = fs;
+    const mock = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+      if (args[1] === blocked) throw new Error('simulated write failure');
+      return link(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        writeContext(join(dir, 'tokenbook.config.json')),
+        /simulated write failure/
+      );
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(read(dir, 'tokenbook-static/llms.txt'), 'Existing context\n');
+    assert.equal(existsSync(join(dir, 'tokenbook-static/llms-full.txt')), false);
+    assert.equal(existsSync(join(dir, 'tokenbook-static/tokens.json')), false);
+  });
+
   it('writes the files for AI and reports what changed', async () => {
     const dir = await fixture(files);
     const source = join(dir, 'tokenbook.config.json');
@@ -1897,6 +2086,32 @@ describe('environment', () => {
 });
 
 describe('generated style files', () => {
+  it('checks the whole export for source paths including symlinks and new glob matches', async () => {
+    const dir = await fixture(files);
+    const alias = join(dir, 'tokens.css');
+    symlinkSync('tokens/a.json', alias);
+    const baseConfig = JSON.parse(config);
+    for (const path of ['tokens.css', 'tokens/new.json']) {
+      await assert.rejects(
+        writeGenerated(
+          {
+            ...baseConfig,
+            generate: [
+              { format: 'css', path: 'styles/valid.css' },
+              { format: 'css', path },
+            ],
+          },
+          dir
+        ),
+        /output would overwrite or become a project input/
+      );
+      assert.equal(read(dir, 'tokens/a.json'), tokens);
+      assert.equal(existsSync(join(dir, 'styles/valid.css')), false);
+      assert.equal(existsSync(join(dir, 'tokens/new.json')), false);
+    }
+    assert.equal(lstatSync(alias).isSymbolicLink(), true);
+  });
+
   it('builds Tailwind, SCSS and Less from the same tokens', async () => {
     const dir = await fixture(files);
     const model = await buildModel(await loadConfig(join(dir, 'tokenbook.config.json')));
@@ -1983,6 +2198,22 @@ describe('generated style files', () => {
 });
 
 describe('logo', () => {
+  it('does not follow a logo link over the token source', async () => {
+    const dir = await fixture(files);
+    const logo = join(dir, 'tokenbook-logo.svg');
+    symlinkSync('tokens/a.json', logo);
+    await assert.rejects(
+      saveLogo(join(dir, 'tokenbook.config.json'), {
+        variant: 'light',
+        name: 'mark.svg',
+        data: Buffer.from('<svg/>').toString('base64'),
+      }),
+      /output would overwrite or become a project input/
+    );
+    assert.equal(read(dir, 'tokens/a.json'), tokens);
+    assert.ok(lstatSync(logo).isSymbolicLink());
+  });
+
   it('saves next to the config and rejects wrong types', async () => {
     const dir = await fixture(files);
     const source = join(dir, 'tokenbook.config.json');

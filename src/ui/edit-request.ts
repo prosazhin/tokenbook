@@ -7,6 +7,26 @@ export class EditRequestError extends Error {
   }
 }
 
+const warnings = new Map<string, string>();
+const listeners = new Set<() => void>();
+
+export const contextSyncWarnings = {
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  get(endpoint: string) {
+    return warnings.get(endpoint);
+  },
+  set(endpoint: string, warning: string | null) {
+    if (warning === null) warnings.delete(endpoint);
+    else warnings.set(endpoint, warning);
+    for (const listener of listeners) listener();
+  },
+};
+
 /** Запрос к route handler; сообщение об ошибке сервера становится текстом исключения. */
 export async function editRequest<T = Record<string, unknown>>(
   endpoint: string,
@@ -24,12 +44,18 @@ export async function editRequest<T = Record<string, unknown>>(
         }
       : { cache: 'no-store' }
   );
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+  const data = (await response.json().catch(() => ({}))) as T & {
+    error?: string;
+    contextSyncWarning?: string | null;
+  };
   if (!response.ok) {
     throw new EditRequestError(
       data.error ?? `${response.status} ${response.statusText}`,
       response.status
     );
+  }
+  if (body && data.contextSyncWarning !== undefined) {
+    contextSyncWarnings.set(endpoint, data.contextSyncWarning);
   }
   return data;
 }

@@ -66,8 +66,11 @@ export const editHref = (route: string, _sectionId: string, id: string) =>
   `${href(route, TOKENS_PAGE)}?edit=${encodeURIComponent(id)}`;
 
 /** Тип и первое значение токенов, с которыми связаны переданные: для таблицы ссылок в карточке. */
-export const cardInfo = (model: TokenbookModel, tokens: TokenModel[]) => {
-  const byId = new Map(modelTokens(model).map(({ token }) => [token.id, token]));
+export const cardInfo = (
+  model: TokenbookModel,
+  tokens: TokenModel[],
+  byId = new Map(modelTokens(model).map(({ token }) => [token.id, token]))
+) => {
   const info: Record<string, { type: string; css: string }> = {};
   for (const id of new Set(
     tokens.flatMap((token) => [...token.references, ...token.referencedBy])

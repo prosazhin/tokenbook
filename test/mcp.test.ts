@@ -57,6 +57,24 @@ describe('mcp', () => {
     }
   });
 
+  it('loads one model per HTTP batch and reads it again on the next request', async () => {
+    let reads = 0;
+    const load = async () => {
+      reads += 1;
+      return model;
+    };
+    const batch = [
+      { id: 1, method: 'tools/list' },
+      { id: 2, method: 'tools/call', params: { name: 'list_sections' } },
+      { id: 3, method: 'tools/list' },
+    ];
+    const first = await handleMcpHttp(load, batch);
+    assert.equal(reads, 1);
+    assert.ok(Array.isArray(first.body) && first.body.length === batch.length);
+    assert.deepEqual(await handleMcpHttp(load, batch), first);
+    assert.equal(reads, 2);
+  });
+
   it('speaks the protocol basics', async () => {
     const init = (await handleMcpMessage(async () => model, {
       id: 0,

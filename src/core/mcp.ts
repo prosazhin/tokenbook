@@ -448,12 +448,15 @@ export async function handleMcpHttp(
     };
   }
   const replies: object[] = [];
+  let model: Promise<TokenbookModel> | undefined;
   for (const message of messages as Parameters<typeof handleMcpMessage>[1][]) {
-    const reply = await handleMcpMessage(getModel, message).catch((error: Error) => ({
-      jsonrpc: '2.0',
-      id: message.id ?? null,
-      error: { code: -32603, message: error.message },
-    }));
+    const reply = await handleMcpMessage(() => (model ??= getModel()), message).catch(
+      (error: Error) => ({
+        jsonrpc: '2.0',
+        id: message.id ?? null,
+        error: { code: -32603, message: error.message },
+      })
+    );
     if (reply) replies.push(reply);
   }
   if (replies.length === 0) return { status: 202 };

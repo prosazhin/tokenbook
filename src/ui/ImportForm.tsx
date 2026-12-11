@@ -77,7 +77,9 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
       setFrom(source);
       setResult(data);
       if (write) {
-        const parts = [t.written(data.written?.length ?? 0, data.skipped?.length ?? 0)];
+        const parts = data.connectError
+          ? []
+          : [t.written(data.written?.length ?? 0, data.skipped?.length ?? 0)];
         if (data.connectError) parts.push(t.connectFailed(data.connectError));
         else if (data.connected) {
           parts.push(

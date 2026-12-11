@@ -123,20 +123,34 @@ export async function changelogFiles(
 }
 
 /** Сравнивает версии вида `1.10.0` и `1.9.0` по числам. */
-const byVersion = (a = '', b = '') => a.localeCompare(b, 'en', { numeric: true });
+const compareVersions = new Intl.Collator('en', { numeric: true }).compare;
+const byVersion = (a = '', b = '') => compareVersions(a, b);
 
 /** Записи журнала: новые первыми — по дате, затем по названию версии. */
 export async function loadChangelog(config: ResolvedConfig): Promise<ChangelogEntry[]> {
   const entries: ChangelogEntry[] = [];
-  for (const file of await changelogFiles(config)) {
-    const diff = await readChangelogFile(file);
-    const id = (diff.name ?? basename(file).replace(/\.json$/i, ''))
-      .toLowerCase()
-      .replace(/[^\w.-]+/g, '-');
-    // id — якорь на странице: у двух записей с одним названием он не должен совпасть.
-    let unique = id || 'changes';
-    for (let n = 2; entries.some((entry) => entry.id === unique); n += 1) unique = `${id}-${n}`;
-    entries.push({ ...diff, id: unique });
+  const files = await changelogFiles(config);
+  const used = new Set<string>();
+  const nextSuffix = new Map<string, number>();
+  for (let start = 0; start < files.length; start += 32) {
+    const batch = files.slice(start, start + 32);
+    const diffs = await Promise.all(batch.map(readChangelogFile));
+    for (const [index, diff] of diffs.entries()) {
+      const id = (diff.name ?? basename(batch[index]).replace(/\.json$/i, ''))
+        .toLowerCase()
+        .replace(/[^\w.-]+/g, '-');
+      // Файлы обрабатываются в прежнем порядке, поэтому якоря журнала сохраняются.
+      let unique = id || 'changes';
+      if (used.has(unique)) {
+        let suffix = nextSuffix.get(id) ?? 2;
+        do {
+          unique = `${id}-${suffix++}`;
+        } while (used.has(unique));
+        nextSuffix.set(id, suffix);
+      }
+      used.add(unique);
+      entries.push({ ...diff, id: unique });
+    }
   }
   return entries.sort(
     (a, b) =>

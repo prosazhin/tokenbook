@@ -2,14 +2,23 @@
 // Здесь — то, что нужно этим шагам на сервере: метка «настройка не закончена», поиск токенов в проекте,
 // выбор источника токенов, стартовый набор и токены, собранные из кода.
 
-import { mkdir, readFile, readdir, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { lstat, readFile, readdir, rmdir, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { glob } from 'tinyglobby';
-import { writeAtomic } from './edit.ts';
 import { initFiles } from './init.ts';
 import { formatJson } from './json-edit.ts';
 import { buildModel, loadConfig, type Json } from './load.ts';
 import { colorFromHex } from './normalize.ts';
+import {
+  commitProjectFiles,
+  projectTokenFiles,
+  planProjectChange,
+  snapshotProjectFile,
+  verifyProjectFile,
+  type ProjectFileSnapshot,
+} from './project-files.ts';
+import { withProjectLock } from './project-lock.ts';
+import { fingerprint } from './project-recovery.ts';
 import { NOT_A_COLOR } from './scan.ts';
 import { countTokens } from './import.ts';
 import { configFile } from './settings.ts';
@@ -22,9 +31,13 @@ export interface OnboardingState {
   pending: boolean;
   /** Файлы, которые создал `init` (стартовый набор): при выборе своих токенов они убираются. */
   created: string[];
+  fingerprints?: Record<string, string>;
 }
 
-export async function readOnboarding(rootDir: string): Promise<OnboardingState> {
+export async function readOnboarding(
+  rootDir: string,
+  includeFingerprints = false
+): Promise<OnboardingState> {
   try {
     const json = JSON.parse(
       await readFile(join(rootDir, MARK), 'utf8')
@@ -33,19 +46,51 @@ export async function readOnboarding(rootDir: string): Promise<OnboardingState> 
     const created = (Array.isArray(json.created) ? json.created : []).filter(
       (file) => typeof file === 'string' && !isAbsolute(file) && !file.split(/[\\/]/).includes('..')
     );
-    return { pending: true, created };
+    return {
+      pending: true,
+      created,
+      ...(includeFingerprints ? { fingerprints: json.fingerprints } : {}),
+    };
   } catch {
     return { pending: false, created: [] };
   }
 }
 
-export async function startOnboarding(rootDir: string, created: string[]): Promise<void> {
-  await mkdir(join(rootDir, '.tokenbook'), { recursive: true });
-  await writeFile(join(rootDir, MARK), `${JSON.stringify({ created }, null, 2)}\n`);
+export async function startOnboarding(
+  rootDir: string,
+  created: string[],
+  generated?: Record<string, string>
+): Promise<void> {
+  await withProjectLock(rootDir, async () => {
+    const fingerprints = Object.fromEntries(
+      (
+        await Promise.all(
+          created
+            .filter((path) => path.startsWith('tokens/'))
+            .map(async (path) => {
+              const change = await planProjectChange(
+                join(rootDir, insideRoot(rootDir, path)),
+                null
+              );
+              if (generated && change.before !== generated[path]) return [];
+              return [[path, fingerprint(JSON.stringify([change.target, change.before]))] as const];
+            })
+        )
+      ).flat()
+    );
+    await commitProjectFiles([
+      await planProjectChange(
+        join(rootDir, MARK),
+        `${JSON.stringify({ created, fingerprints }, null, 2)}\n`
+      ),
+    ]);
+  });
 }
 
 export async function finishOnboarding(rootDir: string): Promise<void> {
-  await rm(join(rootDir, MARK), { force: true });
+  await withProjectLock(rootDir, async () => {
+    await commitProjectFiles([await planProjectChange(join(rootDir, MARK), null)]);
+  });
 }
 
 // ─── Поиск токенов в проекте ────────────────────────────────────────────────
@@ -81,16 +126,22 @@ const looksLikeTokens = (text: string) =>
 /** JSON-файлы проекта, похожие на токены, по папкам. Токены считаются грубо — по `$value` и `value`. */
 export async function detectTokenFiles(rootDir: string): Promise<DetectedTokens[]> {
   // Стартовый набор, который создал `init`, — не «свои токены»: выбрав его, человек остался бы без токенов.
-  const starter = new Set((await readOnboarding(rootDir)).created);
-  const files = (await glob(['**/*.json'], { cwd: rootDir, ignore: IGNORE }))
-    .filter((file) => !starter.has(file.split('\\').join('/')))
-    .slice(0, MAX_JSON_FILES);
+  const { fingerprints } = await readOnboarding(rootDir, true);
+  const files = (await glob(['**/*.json'], { cwd: rootDir, ignore: IGNORE })).slice(
+    0,
+    MAX_JSON_FILES
+  );
   const byFolder = new Map<string, { files: number; tokens: number }>();
   for (const file of files) {
     const path = resolve(rootDir, file);
     try {
       if ((await stat(path)).size > MAX_JSON_BYTES) continue;
       const text = await readFile(path, 'utf8');
+      const known = fingerprints?.[file.split('\\').join('/')];
+      if (known) {
+        const { target, before } = await planProjectChange(path, null);
+        if (before === text && known === fingerprint(JSON.stringify([target, text]))) continue;
+      }
       if (!looksLikeTokens(text)) continue;
       const count = (text.match(/"\$?value"\s*:/g) ?? []).length;
       const folder = dirname(file);
@@ -120,13 +171,69 @@ const insideRoot = (rootDir: string, pattern: string) => {
   return clean;
 };
 
-/** Убирает файлы стартового набора, которые создал `init`: человек выбрал свои токены. */
-async function dropStarter(rootDir: string, created: string[], keep: string[]) {
-  for (const file of created) {
-    if (!file.startsWith('tokens/')) continue;
-    if (keep.some((pattern) => pattern === file)) continue;
-    await rm(join(rootDir, file), { force: true });
+/** Проверяет модель с будущими файлами и конфигом, затем сохраняет проверенное состояние. */
+async function saveOnboardingFiles(
+  snapshot: ProjectFileSnapshot,
+  next: Json,
+  plan: Map<string, string | null>,
+  state: OnboardingState
+) {
+  const { file } = snapshot;
+  const rootDir = dirname(file);
+  const planned = await Promise.all(
+    [...plan].map(([file, after]) => planProjectChange(file, after))
+  );
+  const fingerprints = { ...state.fingerprints };
+  const created = new Set(state.created);
+  const changes: typeof planned = [];
+  for (const change of planned) {
+    const { file, target, before, after } = change;
+    const path = relative(rootDir, file).split('\\').join('/');
+    const unchanged = fingerprints[path] === fingerprint(JSON.stringify([target, before]));
+    if (before !== null && before !== after && !unchanged) {
+      if (after !== null) {
+        throw new Error(`${path} already exists and is not an unchanged starter file`);
+      }
+      // Когда файл изменили, он остаётся на диске и больше не считается стартовым.
+    } else {
+      changes.push(change);
+    }
+    if (after === null) {
+      created.delete(path);
+      delete fingerprints[path];
+    } else if (before === null || unchanged) {
+      created.add(path);
+      fingerprints[path] = fingerprint(JSON.stringify([target, after]));
+    }
   }
+  if (state.pending) {
+    changes.push(
+      await planProjectChange(
+        join(rootDir, MARK),
+        `${JSON.stringify({ created: [...created], fingerprints }, null, 2)}\n`
+      )
+    );
+  }
+  const after = formatJson(next, { expand: true }) + '\n';
+  const config = await loadConfig(file, dirname(file), async () => after);
+  const projected = await projectTokenFiles(changes);
+  const model = await buildModel(config, {
+    preview: true,
+    resolveTokenFiles: projected.resolveTokenFiles,
+    readTokenFile: projected.readTokenFile,
+  });
+  if (model.count === 0) throw new Error('No tokens found at these paths');
+  await commitProjectFiles([...changes, { ...snapshot, after }], {
+    verifyBefore: async () => {
+      await verifyProjectFile(snapshot);
+      await projected.verify(config, false);
+    },
+    verifyAfter: async () => {
+      await projected.verify(config, true);
+      await verifyProjectFile(snapshot, after);
+    },
+  });
+  return model.count;
 }
 
 /**
@@ -140,31 +247,40 @@ export async function connectExistingTokens(
 ): Promise<{ tokens: number }> {
   const file = configFile(source, cwd);
   const rootDir = dirname(file);
-  const clean = patterns.map((pattern) => insideRoot(rootDir, pattern));
-  if (clean.length === 0) throw new Error('Choose at least one path with tokens');
-  const raw = JSON.parse(await readFile(file, 'utf8')) as Json;
-  const state = await readOnboarding(rootDir);
-  const starter = state.created.some((item) => item.startsWith('tokens/'));
-  const next: Json = { ...raw, source: clean };
-  if (starter) {
-    // Темы и пары контраста принадлежали стартовому набору: к чужим токенам они не подходят.
-    delete next.themes;
-    delete next.themeSurface;
-    delete next.contrast;
-  }
-  const model = await buildModel(await loadConfig(next as unknown as TokenbookConfig, rootDir), {
-    preview: true,
+  return withProjectLock(rootDir, async () => {
+    const clean = patterns.map((pattern) => insideRoot(rootDir, pattern));
+    if (clean.length === 0) throw new Error('Choose at least one path with tokens');
+    const snapshot = await snapshotProjectFile(file);
+    const raw = JSON.parse(snapshot.before) as Json;
+    const state = await readOnboarding(rootDir, true);
+    const starter = state.created.some((item) => item.startsWith('tokens/'));
+    const next: Json = { ...raw, source: clean };
+    if (starter) {
+      // Темы и пары контраста принадлежали стартовому набору: к чужим токенам они не подходят.
+      delete next.themes;
+      delete next.themeSurface;
+      delete next.contrast;
+    }
+    const matches = await glob(clean, { cwd: rootDir });
+    const disposable = await Promise.all(
+      matches.map(async (file) => {
+        const path = file.split('\\').join('/');
+        const known = state.fingerprints?.[path];
+        if (!known) return false;
+        const { target, before } = await planProjectChange(join(rootDir, path), null);
+        return known === fingerprint(JSON.stringify([target, before]));
+      })
+    );
+    if (disposable.length > 0 && disposable.every(Boolean)) {
+      throw new Error('No tokens of your own at these paths: only the starter set');
+    }
+    const plan = new Map(
+      state.created
+        .filter((path) => path.startsWith('tokens/') && !clean.includes(path))
+        .map((path) => [join(rootDir, path), null])
+    );
+    return { tokens: await saveOnboardingFiles(snapshot, next, plan, state) };
   });
-  if (model.count === 0) throw new Error('No tokens found at these paths');
-  // По этим путям лежит только стартовый набор, а он сейчас будет убран: своих токенов там нет.
-  const own = (await glob(clean, { cwd: rootDir })).filter(
-    (item) => !state.created.includes(item.split('\\').join('/'))
-  );
-  if (own.length === 0)
-    throw new Error('No tokens of your own at these paths: only the starter set');
-  await writeAtomic(file, formatJson(next, { expand: true }));
-  await dropStarter(rootDir, state.created, clean);
-  return { tokens: model.count };
 }
 
 // ─── Стартовый набор ─────────────────────────────────────────────────────────
@@ -180,50 +296,46 @@ export async function createStarterTokens(
 ): Promise<{ tokens: number }> {
   const file = configFile(source, cwd);
   const rootDir = dirname(file);
-  const files = initFiles({
-    title: 'x',
-    locale: options.locale,
-    color: options.color,
-    dark: options.dark,
-    tokens: 'starter',
-  });
-  const config = JSON.parse(files['tokenbook.config.json']) as Json;
-  const raw = JSON.parse(await readFile(file, 'utf8')) as Json;
-  const next: Json = { ...raw, source: config.source };
-  for (const key of ['themes', 'themeSurface', 'contrast']) {
-    if (key in config) next[key] = config[key];
-    else delete next[key];
-  }
-  // Поверх пишем только файлы, которые создал `init`: свой `tokens/base.json` стартовым набором не затираем.
-  const state = await readOnboarding(rootDir);
-  const paths = Object.keys(files).filter((path) => path.startsWith('tokens/'));
-  for (const path of paths) {
-    const exists = await stat(join(rootDir, path)).then(
-      () => true,
-      () => false
-    );
-    if (exists && !state.created.includes(path)) {
-      throw new Error(`${path} already exists and is not a starter file: move or remove it first`);
+  return withProjectLock(rootDir, async () => {
+    const files = initFiles({
+      title: 'x',
+      locale: options.locale,
+      color: options.color,
+      dark: options.dark,
+      tokens: 'starter',
+    });
+    const config = JSON.parse(files['tokenbook.config.json']) as Json;
+    const snapshot = await snapshotProjectFile(file);
+    const raw = JSON.parse(snapshot.before) as Json;
+    const next: Json = { ...raw, source: config.source };
+    for (const key of ['themes', 'themeSurface', 'contrast']) {
+      if (key in config) next[key] = config[key];
+      else delete next[key];
     }
-  }
-  // Файлы тем прошлого набора не нужны, если тёмной темы больше нет; чужие файлы в папке остаются.
-  if (!options.dark) {
-    for (const path of state.created) {
-      if (path.startsWith('tokens/themes/')) await rm(join(rootDir, path), { force: true });
+    // Поверх пишем только файлы, которые создал `init`: свой `tokens/base.json` стартовым набором не затираем.
+    const state = await readOnboarding(rootDir, true);
+    const paths = Object.keys(files).filter((path) => path.startsWith('tokens/'));
+    for (const path of paths) {
+      const exists = await lstat(join(rootDir, path)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (exists && !state.created.includes(path)) {
+        throw new Error(
+          `${path} already exists and is not a starter file: move or remove it first`
+        );
+      }
     }
-    await rmdir(join(rootDir, 'tokens', 'themes')).catch(() => {});
-  }
-  for (const [path, content] of Object.entries(files)) {
-    if (!path.startsWith('tokens/')) continue;
-    await mkdir(dirname(join(rootDir, path)), { recursive: true });
-    await writeFile(join(rootDir, path), content);
-  }
-  const model = await buildModel(await loadConfig(next as unknown as TokenbookConfig, rootDir), {
-    preview: true,
+    const plan = new Map<string, string | null>();
+    if (!options.dark) {
+      for (const path of state.created) {
+        if (path.startsWith('tokens/themes/')) plan.set(join(rootDir, path), null);
+      }
+    }
+    for (const path of paths) plan.set(join(rootDir, path), files[path]);
+    const tokens = await saveOnboardingFiles(snapshot, next, plan, state);
+    if (!options.dark) await rmdir(join(rootDir, 'tokens', 'themes')).catch(() => {});
+    return { tokens };
   });
-  await writeAtomic(file, formatJson(next, { expand: true }));
-  if (state.pending) await startOnboarding(rootDir, [...new Set([...state.created, ...paths])]);
-  return { tokens: model.count };
 }
 
 // ─── Токены из кода ──────────────────────────────────────────────────────────
@@ -348,18 +460,20 @@ export async function createExtractedTokens(
   const tree = extractedTree(found);
   if (countTokens(tree) === 0)
     throw new Error('No colors, spacing or radii found in the code at these paths');
-  const state = await readOnboarding(rootDir);
-  await dropStarter(rootDir, state.created, []);
-  await mkdir(join(rootDir, 'tokens'), { recursive: true });
-  await writeFile(join(rootDir, 'tokens', 'extracted.json'), formatJson(tree, { expand: true }));
-  const raw = JSON.parse(await readFile(file, 'utf8')) as Json;
-  const next: Json = { ...raw, source: ['tokens/*.json'] };
-  for (const key of ['themes', 'themeSurface', 'contrast']) delete next[key];
-  const model = await buildModel(await loadConfig(next as unknown as TokenbookConfig, rootDir), {
-    preview: true,
+  return withProjectLock(rootDir, async () => {
+    const state = await readOnboarding(rootDir, true);
+    const snapshot = await snapshotProjectFile(file);
+    const raw = JSON.parse(snapshot.before) as Json;
+    const next: Json = { ...raw, source: ['tokens/*.json'] };
+    for (const key of ['themes', 'themeSurface', 'contrast']) delete next[key];
+    const plan = new Map<string, string | null>(
+      state.created
+        .filter((path) => path.startsWith('tokens/'))
+        .map((path) => [join(rootDir, path), null])
+    );
+    plan.set(join(rootDir, 'tokens', 'extracted.json'), formatJson(tree, { expand: true }) + '\n');
+    return { tokens: await saveOnboardingFiles(snapshot, next, plan, state), found };
   });
-  await writeAtomic(file, formatJson(next, { expand: true }));
-  return { tokens: model.count, found };
 }
 
 /** Папки проекта, где вероятно лежит код. */

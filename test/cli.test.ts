@@ -1,16 +1,77 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { promisify } from 'node:util';
 import type { ContextJson } from '../src/core/context.ts';
 import type { SearchIndex } from '../src/core/search.ts';
+import type { TokenCardData } from '../src/ui/TokenDialog.tsx';
 import { cli, fixture, px, startTokenbook } from './helpers.ts';
 
 const CONFIG = 'examples/pbstyles/tokenbook.config.json';
 
 describe('cli', () => {
+  it(
+    'converts tokens into an independent folder from a read-only project',
+    { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+    async () => {
+      const dir = await fixture({
+        'project/tokenbook.config.json': { source: ['tokens/*.json'] },
+        'project/tokens/base.json': { space: { $type: 'dimension', base: { $value: px(4) } } },
+        'input.yaml': 'space: { new: { $type: dimension, $value: { value: 8, unit: px } } }',
+      });
+      const project = join(dir, 'project');
+      chmodSync(project, 0o555);
+      try {
+        const result = cli(
+          'import',
+          'yaml',
+          join(dir, 'input.yaml'),
+          '--config',
+          join(project, 'tokenbook.config.json'),
+          '--out',
+          join(dir, 'converted')
+        );
+        assert.equal(result.status, 0, result.stderr || result.stdout);
+        assert.ok(existsSync(join(dir, 'converted/input.json')));
+        assert.equal(existsSync(join(project, '.tokenbook')), false);
+      } finally {
+        chmodSync(project, 0o755);
+      }
+    }
+  );
+
+  it('validates import output outside the project when an existing source glob includes it', async () => {
+    const dir = await fixture({
+      'project/tokenbook.config.json': { source: ['base.json', '../shared/*.json'] },
+      'project/base.json': { space: { $type: 'dimension', base: { $value: px(4) } } },
+      'input.yaml': 'space: { invalid: { $value: "{space.missing}" } }',
+    });
+    const result = cli(
+      'import',
+      'yaml',
+      join(dir, 'input.yaml'),
+      '--config',
+      join(dir, 'project/tokenbook.config.json'),
+      '--out',
+      join(dir, 'shared')
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Unknown reference \{space\.missing\}/);
+    assert.equal(existsSync(join(dir, 'shared/input.json')), false);
+  });
+
   it('prints help', () => {
     const result = cli('--help');
     assert.equal(result.status, 0);
@@ -70,6 +131,7 @@ describe('cli', () => {
           basePath: '/docs',
         },
         'tokens.json': { space: { $type: 'dimension', 1: { $value: px(4) } } },
+        'private/note.txt': 'Unpublished fixture\n',
       });
       const config = join(dir, 'tokenbook.config.json');
       const out = join(dir, 'site');
@@ -117,6 +179,24 @@ describe('cli', () => {
       const missing = await get(on, '/docs/missing/');
       assert.equal(missing.status, 404);
       assert.match(await missing.text(), /Page not found/);
+
+      symlinkSync('tokens.json', join(out, 'internal.json'));
+      symlinkSync('../private/note.txt', join(out, 'outside.txt'));
+      symlinkSync('../private', join(out, 'linked'), 'dir');
+      const inside = await get(off, '/docs/internal.json');
+      assert.equal(inside.status, 200);
+      assert.equal((await inside.json()).generator, 'tokenbook');
+      for (const path of ['/docs/outside.txt', '/docs/linked/note.txt']) {
+        const outside = await get(off, path);
+        assert.equal(outside.status, 404);
+        assert.match(await outside.text(), /Page not found/);
+      }
+      unlinkSync(join(out, '404.html'));
+      symlinkSync('../private/note.txt', join(out, '404.html'));
+      const unsafeFallback = await get(off, '/docs/missing/');
+      assert.equal(unsafeFallback.status, 404);
+      assert.equal(await unsafeFallback.text(), 'Not found');
+      assert.equal((await get(off, '/docs/%')).status, 400);
     }
   );
 
@@ -151,6 +231,482 @@ describe('cli', () => {
     assert.match(result.stderr, /not empty/);
     assert.ok(existsSync(join(dir, 'src', 'app.ts')));
   });
+
+  it('protects a theme source excluded only from the base token patterns', async () => {
+    const theme = '{"gap":{"$value":42}}\n';
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        source: ['tokens.json', '!site/tokens.json'],
+        themes: { dark: ['site/tokens.json'] },
+        output: 'site',
+        locales: ['en'],
+      },
+      'tokens.json': { gap: { $type: 'number', $value: 4 } },
+      'site/.tokenbook-site':
+        'tokenbook static site\n["index.html","tokens.json","_next/asset.js"]\n',
+      'site/index.html': 'old site',
+      'site/_next/asset.js': 'old asset',
+      'site/tokens.json': theme,
+    });
+
+    const result = cli('build', '--config', join(dir, 'tokenbook.config.json'));
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Refusing to overwrite/);
+    assert.equal(readFileSync(join(dir, 'site/tokens.json'), 'utf8'), theme);
+    assert.equal(readFileSync(join(dir, 'site/index.html'), 'utf8'), 'old site');
+  });
+
+  it('preserves a Next.js site built outside Tokenbook', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['tokens.json'], output: 'site' },
+      'tokens.json': { gap: { $type: 'number', $value: 4 } },
+      'site/_next/asset.js': 'asset',
+      'site/index.html': '<main>Another Next.js site</main>',
+    });
+    const result = cli('build', '--config', join(dir, 'tokenbook.config.json'));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Choose an empty folder/);
+    assert.equal(
+      readFileSync(join(dir, 'site/index.html'), 'utf8'),
+      '<main>Another Next.js site</main>'
+    );
+    assert.equal(readFileSync(join(dir, 'site/_next/asset.js'), 'utf8'), 'asset');
+  });
+
+  it(
+    'carries manual files across builds and rejects a collision with a generated page',
+    { timeout: 60_000 },
+    async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': {
+          source: ['tokens.json'],
+          locales: ['en'],
+          output: 'site',
+          context: { files: { 'DESIGN.md': false } },
+        },
+        'tokens.json': { gap: { $type: 'number', $value: 4 } },
+        'pages/intro.md': '# Introduction\n',
+        'external/asset.txt': 'External file\n',
+        'site/.tokenbook-site': 'tokenbook static site\n',
+        'site/_next/obsolete.js': 'obsolete',
+        'site/CNAME': 'docs.example.test\n',
+        'site/DESIGN.md': '# Handwritten guide\n',
+      });
+      const build = () => cli('build', '--config', join(dir, 'tokenbook.config.json'));
+      const site = join(dir, 'site');
+      const first = build();
+      assert.equal(first.status, 0, first.stderr);
+      assert.equal(readFileSync(join(site, 'CNAME'), 'utf8'), 'docs.example.test\n');
+      assert.equal(readFileSync(join(site, 'DESIGN.md'), 'utf8'), '# Handwritten guide\n');
+      assert.equal(existsSync(join(site, '_next/obsolete.js')), false);
+      assert.ok(existsSync(join(site, 'intro/index.html')));
+      writeFileSync(join(site, 'intro/manual.txt'), 'Keep this file\n');
+      symlinkSync('CNAME', join(site, 'host.txt'));
+      symlinkSync('../external', join(site, 'linked'), 'dir');
+      unlinkSync(join(dir, 'pages/intro.md'));
+      const second = build();
+      assert.equal(second.status, 0, second.stderr);
+      assert.equal(readFileSync(join(site, 'CNAME'), 'utf8'), 'docs.example.test\n');
+      assert.equal(readFileSync(join(site, 'host.txt'), 'utf8'), 'docs.example.test\n');
+      assert.equal(readlinkSync(join(site, 'linked')), '../external');
+      assert.equal(readFileSync(join(dir, 'external/asset.txt'), 'utf8'), 'External file\n');
+      assert.equal(readFileSync(join(site, 'intro/manual.txt'), 'utf8'), 'Keep this file\n');
+      assert.equal(existsSync(join(site, 'intro/index.html')), false);
+      assert.equal(existsSync(join(site, 'intro/index.txt')), false);
+
+      writeFileSync(join(site, 'intro/index.html'), 'Manual page\n');
+      writeFileSync(join(dir, 'pages/intro.md'), '# Returning introduction\n');
+      const third = build();
+      assert.equal(third.status, 1);
+      assert.match(third.stderr, /would overwrite a manual file: .*intro[/\\]index.html/);
+      assert.equal(readFileSync(join(site, 'intro/index.html'), 'utf8'), 'Manual page\n');
+      assert.equal(readFileSync(join(site, 'CNAME'), 'utf8'), 'docs.example.test\n');
+    }
+  );
+
+  it(
+    'upgrades a legacy site when its context files match and preserves changed files',
+    { timeout: 60_000 },
+    async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['tokens.json'], locales: ['en'], output: 'site' },
+        'tokens.json': { gap: { $type: 'number', $value: 4 } },
+      });
+      const build = () => cli('build', '--config', join(dir, 'tokenbook.config.json'));
+      const first = build();
+      assert.equal(first.status, 0, first.stderr);
+      const marker = join(dir, 'site/.tokenbook-site');
+      const design = join(dir, 'site/DESIGN.md');
+      const generated = readFileSync(design);
+      writeFileSync(marker, 'tokenbook static site\n');
+
+      const migrated = build();
+      assert.equal(migrated.status, 0, migrated.stderr);
+      assert.deepEqual(readFileSync(design), generated);
+      assert.match(readFileSync(marker, 'utf8'), /"DESIGN\.md"/);
+
+      writeFileSync(marker, 'tokenbook static site\n');
+      writeFileSync(design, '# Handwritten guide\n');
+      const collision = build();
+      assert.equal(collision.status, 1);
+      assert.match(collision.stderr, /would overwrite a manual file: .*DESIGN\.md/);
+      assert.equal(readFileSync(design, 'utf8'), '# Handwritten guide\n');
+    }
+  );
+
+  it(
+    'preserves a source connected during publication, including during the directory swap',
+    { timeout: 60_000 },
+    async () => {
+      const config = { source: ['tokens.json'], locales: ['en'], output: 'delivery/site' };
+      const addedSource = '{"kept":{"$type":"number","$value":42}}\n';
+      const dir = await fixture({
+        'tokenbook.config.json': config,
+        'tokens.json': { gap: { $type: 'number', $value: 4 } },
+        'delivery/site/.tokenbook-site':
+          'tokenbook static site\n["index.html","tokens.json","_next/asset.js"]\n',
+        'delivery/site/index.html': 'old site',
+        'delivery/site/_next/asset.js': 'old asset',
+        'delivery/site/tokens.json': addedSource,
+        'connect-during-publication.cjs': `
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { basename, dirname, join } = require('node:path');
+const { writeFileSync, renameSync } = fs;
+function connect() {
+  const file = join(__dirname, 'tokenbook.config.json');
+  assert.ok(fs.existsSync(join(__dirname, '.tokenbook/import.lock')));
+  assert.ok(fs.existsSync(join(__dirname, 'delivery/.tokenbook/import.lock')));
+  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  writeFileSync(file + '.tmp', JSON.stringify({ ...config, source: ['delivery/site/tokens.json'] }));
+  renameSync(file + '.tmp', file);
+}
+fs.writeFileSync = (file, ...args) => {
+  writeFileSync(file, ...args);
+  if (process.env.TOKENBOOK_CONNECT_PHASE === 'staging' &&
+      basename(file) === '.tokenbook-site' && basename(dirname(file)) === 'next') connect();
+};
+fs.renameSync = (from, to) => {
+  renameSync(from, to);
+  if (process.env.TOKENBOOK_CONNECT_PHASE === 'swap' &&
+      basename(to) === 'previous' && basename(dirname(to)).startsWith('.tokenbook-publish-')) connect();
+};
+require('node:module').syncBuiltinESMExports();
+`,
+      });
+      const file = join(dir, 'tokenbook.config.json');
+      for (const phase of ['staging', 'swap']) {
+        writeFileSync(file, JSON.stringify(config));
+        const result = spawnSync(
+          process.execPath,
+          [
+            '--require',
+            join(dir, 'connect-during-publication.cjs'),
+            'bin/tokenbook.mjs',
+            'build',
+            '--config',
+            file,
+          ],
+          { encoding: 'utf8', env: { ...process.env, TOKENBOOK_CONNECT_PHASE: phase } }
+        );
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(
+          result.stderr,
+          phase === 'staging' ? /Refusing to overwrite/ : /configuration changed during publication/
+        );
+        assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).source, [
+          'delivery/site/tokens.json',
+        ]);
+        assert.equal(readFileSync(join(dir, 'delivery/site/tokens.json'), 'utf8'), addedSource);
+        assert.equal(readFileSync(join(dir, 'delivery/site/index.html'), 'utf8'), 'old site');
+        assert.ok(
+          !readdirSync(join(dir, 'delivery')).some((name) => name.startsWith('.tokenbook-publish-'))
+        );
+      }
+    }
+  );
+
+  it('restores the published site if the final rename fails', { timeout: 60_000 }, async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['tokens.json'], locales: ['en'] },
+      'tokens.json': { space: { $type: 'dimension', base: { $value: px(4) } } },
+      'site/_next/asset.js': 'old asset',
+      'site/.tokenbook-site': 'tokenbook static site\n',
+      'site/index.html': 'old site',
+      'fail-rename.cjs': `
+const fs = require('node:fs');
+const path = require('node:path');
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  if (path.basename(from) === 'next' && path.basename(path.dirname(from)).startsWith('.tokenbook-publish-')) {
+    throw new Error('test publication failure');
+  }
+  return rename(from, to);
+};
+require('node:module').syncBuiltinESMExports();
+`,
+    });
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--require',
+        join(dir, 'fail-rename.cjs'),
+        'bin/tokenbook.mjs',
+        'build',
+        '--config',
+        join(dir, 'tokenbook.config.json'),
+        '--out',
+        join(dir, 'site'),
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /test publication failure/);
+    assert.equal(readFileSync(join(dir, 'site/index.html'), 'utf8'), 'old site');
+    assert.equal(readFileSync(join(dir, 'site/_next/asset.js'), 'utf8'), 'old asset');
+    assert.ok(!readdirSync(dir).some((file) => file.startsWith('.tokenbook-publish-')));
+  });
+
+  it(
+    'publishes repeatedly and serves a read-only site when publication cleanup fails',
+    { timeout: 60_000 },
+    async (t) => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['tokens.json'], locales: ['en'], output: 'site' },
+        'tokens.json': { gap: { $type: 'number', $value: 4 } },
+        'site/.tokenbook-site': 'tokenbook static site\n',
+        'site/_next/asset.js': 'old asset',
+        'site/index.html': 'old site',
+        'fail-publication-cleanup.cjs': `
+const fs = require('node:fs');
+const { basename } = require('node:path');
+const { rmSync } = fs;
+fs.rmSync = (file, ...args) => {
+  const name = basename(file);
+  if (name.startsWith('.tokenbook-publish-') && name.includes('-cleanup') && fs.existsSync(file)) {
+    throw Object.assign(new Error('test publication cleanup failure'), { code: 'EACCES' });
+  }
+  return rmSync(file, ...args);
+};
+if (process.argv.includes('start')) {
+  const { mkdtemp } = fs.promises;
+  fs.promises.mkdtemp = async (prefix, ...args) => {
+    if (basename(prefix) === 'import-lock-') {
+      throw Object.assign(new Error('test publication directory is read-only'), { code: 'EACCES' });
+    }
+    return mkdtemp(prefix, ...args);
+  };
+}
+require('node:module').syncBuiltinESMExports();
+`,
+      });
+      const preload = join(dir, 'fail-publication-cleanup.cjs');
+      for (let gap = 4; gap <= 6; gap++) {
+        writeFileSync(
+          join(dir, 'tokens.json'),
+          JSON.stringify({ gap: { $type: 'number', $value: gap } })
+        );
+        const build = spawnSync(
+          process.execPath,
+          [
+            '--require',
+            preload,
+            'bin/tokenbook.mjs',
+            'build',
+            '--config',
+            join(dir, 'tokenbook.config.json'),
+          ],
+          { encoding: 'utf8' }
+        );
+        assert.equal(build.status, 0, build.stderr || build.stdout);
+        assert.match(
+          build.stderr,
+          /Could not clean up publication files: test publication cleanup failure/
+        );
+        assert.match(build.stdout, /Static site:/);
+      }
+      const remaining = readdirSync(dir).filter((name) => name.startsWith('.tokenbook-publish-'));
+      assert.equal(remaining.length, 3);
+      assert.ok(remaining.every((name) => name.includes('-cleanup-')));
+      assert.ok(
+        remaining.some(
+          (name) => readFileSync(join(dir, name, 'previous/index.html'), 'utf8') === 'old site'
+        )
+      );
+
+      const nodeOptions = process.env.NODE_OPTIONS;
+      process.env.NODE_OPTIONS = `${nodeOptions ?? ''} --require ${JSON.stringify(preload)}`.trim();
+      const origin = await startTokenbook(
+        t,
+        dir,
+        'start',
+        '--host',
+        '127.0.0.1',
+        '--no-mcp'
+      ).finally(() => {
+        if (nodeOptions === undefined) delete process.env.NODE_OPTIONS;
+        else process.env.NODE_OPTIONS = nodeOptions;
+      });
+      const response = await fetch(`${origin}/tokens.json`);
+      assert.equal(response.status, 200);
+      const token = (await response.json()).tokens[0];
+      assert.equal(token.id, 'gap');
+      assert.equal(token.values.default.value, 6);
+      assert.ok(remaining.every((name) => existsSync(join(dir, name))));
+
+      const writableOrigin = await startTokenbook(
+        t,
+        dir,
+        'start',
+        '--host',
+        '127.0.0.1',
+        '--no-mcp'
+      );
+      assert.equal((await fetch(`${writableOrigin}/tokens.json`)).status, 200);
+      assert.ok(remaining.every((name) => !existsSync(join(dir, name))));
+    }
+  );
+
+  it(
+    'serves the completed site when the publication journal could not be retired',
+    { timeout: 60_000 },
+    async (t) => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['tokens.json'], locales: ['en'], output: 'site' },
+        'tokens.json': { gap: { $type: 'number', $value: 6 } },
+        'site/.tokenbook-site': 'tokenbook static site\n',
+        'site/_next/asset.js': 'old asset',
+        'site/index.html': 'old site',
+        'fail-publication-retirement.cjs': `
+const fs = require('node:fs');
+const { basename } = require('node:path');
+const { renameSync } = fs;
+fs.renameSync = (from, to) => {
+  const name = basename(from);
+  if (name.startsWith('.tokenbook-publish-') && basename(to).startsWith(name + '-cleanup-')) {
+    throw Object.assign(new Error('test publication retirement failure'), { code: 'EPERM' });
+  }
+  return renameSync(from, to);
+};
+if (process.argv.includes('start')) {
+  const { mkdtemp } = fs.promises;
+  fs.promises.mkdtemp = async (prefix, ...args) => {
+    if (basename(prefix) === 'import-lock-') {
+      throw Object.assign(new Error('test publication directory is read-only'), { code: 'EACCES' });
+    }
+    return mkdtemp(prefix, ...args);
+  };
+}
+require('node:module').syncBuiltinESMExports();
+`,
+      });
+      const preload = join(dir, 'fail-publication-retirement.cjs');
+      const run = (command: string) =>
+        spawnSync(
+          process.execPath,
+          [
+            '--require',
+            preload,
+            'bin/tokenbook.mjs',
+            command,
+            '--config',
+            join(dir, 'tokenbook.config.json'),
+          ],
+          { encoding: 'utf8', timeout: 20_000 }
+        );
+      const build = run('build');
+      assert.equal(build.status, 0, build.stderr || build.stdout);
+      assert.match(
+        build.stderr,
+        /Could not clean up publication files: test publication retirement failure/
+      );
+      const journal = readdirSync(dir).find((name) => name.startsWith('.tokenbook-publish-'));
+      assert.ok(journal);
+      assert.equal(existsSync(join(dir, journal, 'next')), false);
+      assert.equal(readFileSync(join(dir, journal, 'previous/index.html'), 'utf8'), 'old site');
+
+      const site = join(dir, 'site');
+      const saved = join(dir, 'saved-site');
+      renameSync(site, saved);
+      try {
+        const interrupted = run('start');
+        assert.equal(interrupted.status, 1, interrupted.stderr);
+        assert.match(interrupted.stderr, /test publication directory is read-only/);
+      } finally {
+        renameSync(saved, site);
+      }
+
+      const nodeOptions = process.env.NODE_OPTIONS;
+      process.env.NODE_OPTIONS = `${nodeOptions ?? ''} --require ${JSON.stringify(preload)}`.trim();
+      const origin = await startTokenbook(
+        t,
+        dir,
+        'start',
+        '--host',
+        '127.0.0.1',
+        '--no-mcp'
+      ).finally(() => {
+        if (nodeOptions === undefined) delete process.env.NODE_OPTIONS;
+        else process.env.NODE_OPTIONS = nodeOptions;
+      });
+      const response = await fetch(`${origin}/tokens.json`);
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).tokens[0].values.default.value, 6);
+      assert.equal(readFileSync(join(dir, journal, 'previous/index.html'), 'utf8'), 'old site');
+    }
+  );
+
+  it(
+    'serves the previous site after SIGKILL during publication and again during recovery',
+    {
+      timeout: 60_000,
+      skip: process.platform === 'win32',
+    },
+    async (t) => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['tokens.json'], locales: ['en'], output: 'site' },
+        'tokens.json': { space: { $type: 'dimension', base: { $value: px(4) } } },
+        'site/_next/asset.js': 'old asset',
+        'site/.tokenbook-site': 'tokenbook static site\n',
+        'site/index.html': 'old site',
+        'stop-publication.cjs': `
+const fs = require('node:fs');
+const { basename } = require('node:path');
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  rename(from, to);
+  if ([basename(from), basename(to)].includes('previous')) process.kill(process.pid, 'SIGKILL');
+};
+require('node:module').syncBuiltinESMExports();
+`,
+      });
+      const run = (command: string) =>
+        spawnSync(
+          process.execPath,
+          [
+            '--require',
+            join(dir, 'stop-publication.cjs'),
+            'bin/tokenbook.mjs',
+            command,
+            '--config',
+            join(dir, 'tokenbook.config.json'),
+          ],
+          { encoding: 'utf8' }
+        );
+      const build = run('build');
+      assert.equal(build.signal, 'SIGKILL', build.stderr || build.stdout);
+      assert.equal(existsSync(join(dir, 'site')), false);
+      const recovery = run('start');
+      assert.equal(recovery.signal, 'SIGKILL', recovery.stderr || recovery.stdout);
+      assert.equal(readFileSync(join(dir, 'site/index.html'), 'utf8'), 'old site');
+      const origin = await startTokenbook(t, dir, 'start', '--host', '127.0.0.1', '--no-mcp');
+      const page = await fetch(origin);
+      assert.equal(page.status, 200);
+      assert.equal(await page.text(), 'old site');
+      assert.equal(readFileSync(join(dir, 'site/_next/asset.js'), 'utf8'), 'old asset');
+      assert.ok(!readdirSync(dir).some((file) => file.startsWith('.tokenbook-publish-')));
+    }
+  );
 
   it('fails on missing config', () => {
     const result = cli('build', '--config', 'missing.json');
@@ -200,6 +756,12 @@ describe('cli', () => {
       const html = readFileSync(join(out, 'tokens/index.html'), 'utf8');
       assert.match(html, /href="\/tokens\/\?token=layout\.gap"/);
       assert.doesNotMatch(html, /private\.gap|Internal rules only/);
+      assert.match(html, /\/tokenbook-cards\/en/);
+      const cardDir = join(out, 'tokenbook-cards/en');
+      const cards = readdirSync(cardDir).flatMap((file) =>
+        Object.keys((JSON.parse(readFileSync(join(cardDir, file), 'utf8')) as TokenCardData).tokens)
+      );
+      assert.deepEqual(cards.sort(), ['layout.base', 'layout.gap', 'space.base', 'space.gap']);
       assert.equal(existsSync(join(out, 'rules')), false);
       assert.equal(existsSync(join(out, 'llms-full.txt')), false);
       const search = JSON.parse(
@@ -230,12 +792,13 @@ describe('cli', () => {
     async (t) => {
       const dir = await fixture({
         'tokenbook.config.json': {
-          source: ['tokens.json'],
+          source: ['tokens*.json'],
           locale: 'en',
           locales: ['en'],
           context: { dir: 'exports', sync: true },
         },
         'tokens.json': { space: { $type: 'dimension', base: { $value: px(4) } } },
+        'rules/index.md': 'Original overview rule.',
       });
       symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'junction');
       const origin = await startTokenbook(t, dir, 'dev');
@@ -273,7 +836,11 @@ describe('cli', () => {
 
       const saved = await write(values, allowed);
       assert.equal(saved.status, 200);
-      assert.deepEqual(await saved.json(), { ok: true, id: 'space.base' });
+      assert.deepEqual(await saved.json(), {
+        ok: true,
+        id: 'space.base',
+        contextSyncWarning: null,
+      });
       const updated = JSON.parse(readFileSync(join(dir, 'tokens.json'), 'utf8'));
       assert.deepEqual(updated.space.base.$value, px(8));
       assert.equal((await write({ 'tokens.json': '12px' }, allowed)).status, 409);
@@ -357,6 +924,67 @@ describe('cli', () => {
       assert.deepEqual(
         changes.flatMap(({ removed }) => removed.map(({ id }: { id: string }) => id)),
         ['space.gap']
+      );
+
+      writeFileSync(
+        join(dir, 'tokens-extra.json'),
+        JSON.stringify({
+          space: { $type: 'dimension', extra: { $value: px(32) } },
+        })
+      );
+      const afterExternalCreate = (await (
+        await get('/tokenbook-search/en.json')
+      ).json()) as SearchIndex;
+      assert.ok(
+        afterExternalCreate.tokens.some(
+          ([id, , , value]) => id === 'space.extra' && value === '32px'
+        )
+      );
+      writeFileSync(
+        join(dir, 'tokens-extra.json'),
+        JSON.stringify({
+          space: { $type: 'dimension', extra: { $value: px(64) } },
+        })
+      );
+      const afterExternalEdit = (await (
+        await get('/tokenbook-search/en.json')
+      ).json()) as SearchIndex;
+      assert.ok(
+        afterExternalEdit.tokens.some(([id, , , value]) => id === 'space.extra' && value === '64px')
+      );
+      assert.equal(
+        (await (await get('/tokens.json')).json()).rules.index,
+        'Original overview rule.'
+      );
+      writeFileSync(join(dir, 'rules/index.md'), 'Updated overview rule.');
+      assert.equal(
+        (await (await get('/tokens.json')).json()).rules.index,
+        'Updated overview rule.'
+      );
+
+      const contextCopy = join(dir, 'exports/tokens.json');
+      const lastCopy = readFileSync(contextCopy, 'utf8');
+      const failedSync = await request(
+        { action: 'settings-patch', patch: { title: 'Saved with a warning', contextDir: '.' } },
+        allowed
+      );
+      assert.equal(failedSync.status, 200);
+      assert.match((await failedSync.json()).contextSyncWarning, /inside the config folder/);
+      assert.equal(
+        JSON.parse(readFileSync(join(dir, 'tokenbook.config.json'), 'utf8')).title,
+        'Saved with a warning'
+      );
+      assert.equal(readFileSync(contextCopy, 'utf8'), lastCopy);
+      const recoveredSync = await request(
+        { action: 'settings-patch', patch: { contextDir: 'exports' } },
+        allowed
+      );
+      assert.deepEqual(await recoveredSync.json(), { ok: true, contextSyncWarning: null });
+      const refreshed = JSON.parse(readFileSync(contextCopy, 'utf8')) as ContextJson;
+      assert.equal(refreshed.rules.index, 'Updated overview rule.');
+      assert.equal(
+        refreshed.tokens.find(({ id }) => id === 'space.extra')?.values.default.css,
+        '64px'
       );
     }
   );

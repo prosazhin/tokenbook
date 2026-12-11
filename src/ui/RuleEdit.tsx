@@ -5,8 +5,9 @@ import { Button, Dialog, Search, Textarea, Tooltip } from '@prosazhin/pbcomponen
 import clsx from 'clsx';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { RuleData } from '../core/edit.ts';
 import { getEditMessages } from '../i18n-edit.ts';
-import { editRequest } from './edit-request.ts';
+import { editRequest, EditRequestError } from './edit-request.ts';
 import { useEdit } from './EditContext.tsx';
 import { Label } from './form-parts.tsx';
 
@@ -35,7 +36,7 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
   // Окно создаётся при первом открытии. Закрываясь, оно не сбрасывает ни текст, ни ключ: пока идёт анимация, всё остаётся на месте.
   const [created, setCreated] = useState(false);
   const [text, setText] = useState('');
-  const [file, setFile] = useState('');
+  const [original, setOriginal] = useState<RuleData>();
   const [busy, setBusy] = useState<'save' | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   // Dialog pbcomponents выбирает начальные стили по window.innerWidth: до гидрации окна нет.
@@ -51,19 +52,16 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
   const start = async (key = ruleKey, next = choices) => {
     setMessage(null);
     try {
-      const data = await editRequest<{ content: string; file: string; exists: boolean }>(
-        edit.endpoint,
-        undefined,
-        { rule: key }
-      );
+      const data = await editRequest<RuleData>(edit.endpoint, undefined, { rule: key });
       setRuleKey(key);
       setChoices(next);
       setText(data.content.trim());
-      setFile(data.file);
+      setOriginal(data);
     } catch (error) {
       setMessage({ text: (error as Error).message, error: true });
       // Открытое окно остаётся на прежнем правиле: иначе «Сохранить» записало бы его текст в файл нового.
       if (open) return;
+      setOriginal(undefined);
     }
     // Карточка токена, из которой открыли правило, закрывается: два окна друг на друге не нужны.
     const params = new URLSearchParams(window.location.search);
@@ -78,14 +76,26 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const save = async () => {
+    if (!original) return;
     setBusy('save');
     try {
-      await editRequest(edit.endpoint, { action: 'rule', key: ruleKey, content: text });
+      await editRequest(edit.endpoint, {
+        action: 'rule',
+        key: ruleKey,
+        content: text,
+        expected: original,
+      });
       setOpen(false);
       setMessage(null);
       router.refresh();
     } catch (error) {
-      setMessage({ text: (error as Error).message, error: true });
+      setMessage({
+        text:
+          error instanceof EditRequestError && error.status === 409
+            ? t.ruleConflict
+            : (error as Error).message,
+        error: true,
+      });
     } finally {
       setBusy(null);
     }
@@ -107,11 +117,11 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
         <div className='tb:flex tb:flex-col tb:gap-y-16'>
           <Label
             text={t.ruleTarget}
-            description={t.ruleFile(file || `${ruleKey}.md`)}
+            description={t.ruleFile(original?.file || `${ruleKey}.md`)}
           >
             <Search
               size='m'
-              disabled={!choices || choices.length < 2}
+              disabled={busy !== null || !choices || choices.length < 2}
               options={(choices ?? [{ key: ruleKey, title: ruleKey }]).map((choice) => ({
                 display: choice.title,
                 value: choice.key,
@@ -126,12 +136,13 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
             />
           </Label>
           <Label
-            text={file || `${ruleKey}.md`}
+            text={original?.file || `${ruleKey}.md`}
             description={t.ruleHow}
           >
             <Textarea
               value={text}
               onChange={setText}
+              readOnly={busy !== null}
               spellCheck={false}
               rows={Math.min(20, Math.max(10, text.split('\n').length + 1))}
               style={{ fontFamily: 'var(--tb-font-mono)' }}
@@ -157,7 +168,7 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
             size='m'
             color='primary'
             loading={busy === 'save'}
-            disabled={!file}
+            disabled={!original}
             onClick={() => void save()}
             className='tb:w-auto!'
           >

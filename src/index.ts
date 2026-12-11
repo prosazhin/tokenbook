@@ -1,4 +1,5 @@
 export { buildModel, loadConfig, loadTokenbook, TokenReferenceError } from './core/load.ts';
+export { recoverProject } from './core/project-lock.ts';
 export { checkTokens, DTCG_TYPES, formatCheckReport, validateValue } from './core/check.ts';
 export {
   computeContrast,

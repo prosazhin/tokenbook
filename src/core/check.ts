@@ -22,6 +22,7 @@ import {
 } from './load.ts';
 import { OVERVIEW_RULE, ruleFiles } from './rules.ts';
 import { jsonPointer } from './normalize.ts';
+import { readProjectSnapshot } from './project-lock.ts';
 import { checkLocaleCode, knownLocales, localeTemplate, readTranslation } from './translations.ts';
 import type { ResolvedConfig } from './types.ts';
 
@@ -406,6 +407,10 @@ function definitions(files: readonly TokenFile[]) {
 // ─── Проверка ────────────────────────────────────────────────────────────────
 
 export async function checkTokens(config: ResolvedConfig): Promise<CheckReport> {
+  return readProjectSnapshot(config.rootDir, () => checkTokenFiles(config));
+}
+
+async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
   const issues = new Map<string, CheckIssue>();
   const add = (issue: CheckIssue, key = `${issue.code}|${issue.token}|${issue.message}`) => {
     const existing = issues.get(key);

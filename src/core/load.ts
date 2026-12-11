@@ -2,7 +2,7 @@ import { defaultLocales, knownLocales, loadTranslations } from './translations.t
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { glob } from 'tinyglobby';
+import { glob, type FileSystemAdapter } from 'tinyglobby';
 import { sectionTitle } from '../i18n.ts';
 import { VERSION } from '../version.ts';
 import { CHANGELOG_DIR, loadChangelog } from './changelog.ts';
@@ -16,6 +16,12 @@ import {
 } from './normalize.ts';
 import { loadBrand } from './brand.ts';
 import { loadPages } from './pages.ts';
+import {
+  projectRoot,
+  readProjectSnapshot,
+  recoverImportedSources,
+  recoverProject,
+} from './project-lock.ts';
 import { computeContrast, configTokenReference } from './contrast.ts';
 import { formatTypographyFields, formatValue, strokeFields } from './format.ts';
 import { loadRules } from './rules.ts';
@@ -81,6 +87,7 @@ export async function loadConfig(
 ): Promise<ResolvedConfig> {
   if (typeof config === 'string') {
     const file = isAbsolute(config) ? config : resolve(cwd, config);
+    await recoverProject(dirname(file));
     const text = await readConfigFile(file);
     let json: TokenbookConfig;
     try {
@@ -91,6 +98,7 @@ export async function loadConfig(
     if (!isObject(json)) throw new Error(`[tokenbook] ${file} must be a JSON object`);
     return { ...json, rootDir: dirname(file), locale: json.locale ?? 'en' };
   }
+  await recoverProject(cwd);
   return { ...config, rootDir: cwd, locale: config.locale ?? 'en' };
 }
 
@@ -109,19 +117,27 @@ export interface TokenFile {
   legacy?: boolean;
 }
 
+export async function tokenSourceFiles(
+  patterns: string[],
+  rootDir: string,
+  fs?: FileSystemAdapter
+) {
+  const options = { cwd: rootDir, absolute: true, ignore: [`${CHANGELOG_DIR}/**`], fs };
+  const files = await glob(patterns, options);
+  return !fs && (await recoverImportedSources(rootDir, files)) ? glob(patterns, options) : files;
+}
+
+type ResolveTokenFiles = (patterns: string[], rootDir: string) => Promise<string[]>;
+
 /** Читает файлы по глобам в стабильном порядке; ошибки JSON — с путём к файлу. */
 export async function readTokenSources(
   patterns: string[],
   rootDir: string,
   options: NormalizeOptions = {},
-  readTokenFile = (file: string) => readFile(file, 'utf8')
+  readTokenFile = (file: string) => readFile(file, 'utf8'),
+  resolveFiles: ResolveTokenFiles = tokenSourceFiles
 ): Promise<TokenFile[]> {
-  const files = await glob(patterns, {
-    cwd: rootDir,
-    absolute: true,
-    ignore: [`${CHANGELOG_DIR}/**`],
-  });
-  files.sort();
+  const files = (await resolveFiles(patterns, rootDir)).toSorted();
   if (files.length === 0) {
     throw new Error(`[tokenbook] No token files match ${JSON.stringify(patterns)} in ${rootDir}`);
   }
@@ -142,19 +158,32 @@ export async function readTokenSources(
 
 export async function* tokenLayers(
   config: ResolvedConfig,
-  readTokenFile?: (file: string) => Promise<string>
+  readTokenFile?: (file: string) => Promise<string>,
+  resolveFiles?: ResolveTokenFiles
 ) {
   const options = normalizing(config);
   const merge = (files: TokenFile[]) =>
     files.reduce<Json>((tree, { json }) => deepMerge(tree, json), {});
-  const baseFiles = await readTokenSources(config.source, config.rootDir, options, readTokenFile);
+  const baseFiles = await readTokenSources(
+    config.source,
+    config.rootDir,
+    options,
+    readTokenFile,
+    resolveFiles
+  );
   const base = merge(baseFiles);
   const themes = Object.entries(config.themes ?? {});
   if (themes.length === 0) {
     yield { mode: DEFAULT_MODE, tree: base, base, theme: undefined, files: baseFiles };
   }
   for (const [mode, patterns] of themes) {
-    const themeFiles = await readTokenSources(patterns, config.rootDir, options, readTokenFile);
+    const themeFiles = await readTokenSources(
+      patterns,
+      config.rootDir,
+      options,
+      readTokenFile,
+      resolveFiles
+    );
     const theme = merge(themeFiles);
     yield {
       mode,
@@ -607,7 +636,9 @@ function buildGroup(
       group.tokens.push(token);
     } else {
       const key = token.path[depth];
-      children.set(key, [...(children.get(key) ?? []), token]);
+      const list = children.get(key);
+      if (list) list.push(token);
+      else children.set(key, [token]);
     }
   }
   for (const [key, list] of children) {
@@ -679,11 +710,20 @@ export interface BuildOptions {
   skipChangelog?: boolean;
   /** В редакторе позволяет проверить подготовленный JSON перед записью. */
   readTokenFile?: (file: string) => Promise<string>;
+  /** Позволяет собрать модель из уже зафиксированного списка файлов. */
+  resolveTokenFiles?: ResolveTokenFiles;
 }
 
 export async function buildModel(
   config: ResolvedConfig,
-  { preview = false, skipChangelog = false, readTokenFile }: BuildOptions = {}
+  options?: BuildOptions
+): Promise<TokenbookModel> {
+  return readProjectSnapshot(config.rootDir, () => buildModelFromFiles(config, options));
+}
+
+async function buildModelFromFiles(
+  config: ResolvedConfig,
+  { preview = false, skipChangelog = false, readTokenFile, resolveTokenFiles }: BuildOptions = {}
 ): Promise<TokenbookModel> {
   const modes: string[] = [];
   const themedIds = new Set<string>();
@@ -692,7 +732,11 @@ export async function buildModel(
   const descriptions = new Map<string, string>();
   let orderTree: Json | undefined;
 
-  for await (const { mode, tree, base, theme } of tokenLayers(config, readTokenFile)) {
+  for await (const { mode, tree, base, theme } of tokenLayers(
+    config,
+    readTokenFile,
+    resolveTokenFiles
+  )) {
     modes.push(mode);
     orderTree ??= structuredClone(base);
     if (theme) {
@@ -762,7 +806,9 @@ export async function buildModel(
   const topLevel = new Map<string, TokenModel[]>();
   for (const token of tokens) {
     const key = token.path[0];
-    topLevel.set(key, [...(topLevel.get(key) ?? []), token]);
+    const list = topLevel.get(key);
+    if (list) list.push(token);
+    else topLevel.set(key, [token]);
   }
   const groups = new Map(
     [...topLevel].map(([key, list]) => [key, buildGroup([key], list, descriptions)])
@@ -891,5 +937,7 @@ export async function buildModel(
 }
 
 export async function loadTokenbook(config: string | TokenbookConfig, cwd?: string) {
-  return buildModel(await loadConfig(config, cwd));
+  return readProjectSnapshot(projectRoot(config, cwd), async () =>
+    buildModelFromFiles(await loadConfig(config, cwd))
+  );
 }

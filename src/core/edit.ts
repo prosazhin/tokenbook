@@ -2,18 +2,17 @@
 // Писать можно только то, что известно конфигу; JSON правится точечно (см. json-edit.ts).
 
 import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import {
   access,
   chmod,
-  link,
   lstat,
-  mkdir,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
   stat,
-  unlink,
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -57,15 +56,16 @@ import {
   pointerFromPath,
 } from './normalize.ts';
 import { pageFiles } from './pages.ts';
+import {
+  commitProjectFiles,
+  planProjectChange,
+  projectTokenFiles,
+  verifyProjectFile,
+} from './project-files.ts';
+import { projectRoot, readProjectSnapshot, withProjectLock } from './project-lock.ts';
 import { DEFAULT_RULES, OVERVIEW_RULE, replaceReferences, ruleFiles } from './rules.ts';
 import { cleanTranslations } from '../i18n-custom.ts';
-import {
-  checkLocaleCode,
-  coverage,
-  localeTemplate,
-  readTranslation,
-  writeTranslation,
-} from './translations.ts';
+import { checkLocaleCode, coverage, localeTemplate, readTranslation } from './translations.ts';
 import { parseInput, valueInput, type ValueInput } from './token-input.ts';
 import { modelTokens } from './tree.ts';
 import type { ResolvedConfig, TokenbookConfig, TokenDiff } from './types.ts';
@@ -192,11 +192,7 @@ export async function writeAtomic(
   }
 }
 
-/** Один файл на сохранение. Дата берётся в часовом поясе процесса Tokenbook. */
-export async function writeChangelog(
-  rootDir: string,
-  diff: TokenDiff
-): Promise<string | undefined> {
+export function changelogChange(rootDir: string, diff: TokenDiff) {
   if (diff.added.length + diff.removed.length + diff.changed.length === 0) return;
   const now = new Date();
   const offset = -now.getTimezoneOffset();
@@ -206,9 +202,19 @@ export async function writeChangelog(
   const recordedAt = `${local}${offset < 0 ? '-' : '+'}${hours}:${minutes}`;
   const date = local.slice(0, 10);
   const file = join(rootDir, CHANGELOG_DIR, `${local.replace(/[:.]/g, '-')}-${randomUUID()}.json`);
-  await mkdir(dirname(file), { recursive: true });
-  await writeAtomic(file, JSON.stringify({ ...diff, date, recordedAt }, null, 2));
-  return file;
+  const after = JSON.stringify({ ...diff, date, recordedAt }, null, 2) + '\n';
+  return { file, before: null, after };
+}
+
+/** Один файл на сохранение. Дата берётся в часовом поясе процесса Tokenbook. */
+export async function writeChangelog(
+  rootDir: string,
+  diff: TokenDiff
+): Promise<string | undefined> {
+  const change = changelogChange(rootDir, diff);
+  if (!change) return;
+  await withProjectLock(rootDir, () => commitProjectFiles([change]));
+  return change.file;
 }
 
 /** Пишет файл целиком; JSON перед записью проверяется, запись — через временный файл. */
@@ -218,9 +224,12 @@ export async function writeEditable(
   content: string,
   cwd?: string
 ): Promise<void> {
-  const file = await lookup(source, path, cwd);
-  if (file.toLowerCase().endsWith('.json')) JSON.parse(content);
-  await writeAtomic(file, content);
+  await withProjectLock(projectRoot(source, cwd), async () => {
+    const file = await lookup(source, path, cwd);
+    if (file.toLowerCase().endsWith('.json')) JSON.parse(content);
+    const after = content && !content.endsWith('\n') ? `${content}\n` : content;
+    await commitProjectFiles([await planProjectChange(file, after)]);
+  });
 }
 
 // ─── Правила ─────────────────────────────────────────────────────────────────
@@ -234,6 +243,12 @@ export interface RuleData {
   exists: boolean;
   /** Путь файла относительно папки конфига. */
   file: string;
+}
+
+export class RuleRevisionError extends Error {
+  constructor() {
+    super('The rule changed after you opened the editor. Reopen it and try again.');
+  }
 }
 
 /** Файл правила: существующий или тот, что будет создан рядом с остальными (`rules/<ключ>.md`). */
@@ -270,14 +285,24 @@ export async function writeRule(
   source: string | TokenbookConfig,
   key: string,
   content: string,
-  cwd?: string
+  cwd?: string,
+  expected?: RuleData
 ): Promise<{ file: string; created: boolean }> {
-  const { rootDir, file, exists } = await ruleTarget(source, key, cwd);
-  const blank = content.trim() === '';
-  if (blank && !exists) return { file: relativePath(rootDir, file), created: false };
-  await mkdir(dirname(file), { recursive: true });
-  await writeAtomic(file, blank ? '' : content.trimEnd());
-  return { file: relativePath(rootDir, file), created: !exists };
+  return withProjectLock(projectRoot(source, cwd), async () => {
+    const { rootDir, file } = await ruleTarget(source, key, cwd);
+    const path = relativePath(rootDir, file);
+    const after = content.trim() === '' ? '' : `${content.trimEnd()}\n`;
+    const change = await planProjectChange(file, after);
+    if (
+      expected &&
+      (expected.file !== path || change.before !== (expected.exists ? expected.content : null))
+    ) {
+      throw new RuleRevisionError();
+    }
+    if (after === '' && change.before === null) return { file: path, created: false };
+    await commitProjectFiles([change]);
+    return { file: path, created: change.before === null };
+  });
 }
 
 // ─── Токены ──────────────────────────────────────────────────────────────────
@@ -530,24 +555,25 @@ export async function readToken(
   type: string,
   cwd?: string
 ): Promise<TokenEdit> {
-  const { editable, found, metadata } = await locateToken(source, id, cwd, { withTypes: true });
-  const { rootDir } = editable;
-  return {
-    id,
-    type,
-    revision: tokenRevision(found, metadata),
-    sources: found.map(({ file, kind, mode, node, legacy, type: sourceType }) => ({
-      path: relativePath(rootDir, file),
-      kind,
-      mode,
-      input: valueInput(
-        sourceType ?? type,
-        legacy ? node.value : '$value' in node ? node.$value : { $ref: node.$ref }
-      ),
-    })),
-    description: metadata?.description ?? '',
-    deprecated: metadata?.deprecated ?? '',
-  };
+  return readProjectSnapshot(projectRoot(source, cwd), async () => {
+    const { editable, found, metadata } = await locateToken(source, id, cwd, { withTypes: true });
+    return {
+      id,
+      type,
+      revision: tokenRevision(found, metadata),
+      sources: found.map(({ file, kind, mode, node, legacy, type: sourceType }) => ({
+        path: relativePath(editable.rootDir, file),
+        kind,
+        mode,
+        input: valueInput(
+          sourceType ?? type,
+          legacy ? node.value : '$value' in node ? node.$value : { $ref: node.$ref }
+        ),
+      })),
+      description: metadata?.description ?? '',
+      deprecated: metadata?.deprecated ?? '',
+    };
+  });
 }
 
 export interface TokenChange {
@@ -569,6 +595,18 @@ export interface TokenChange {
  * возвращаются как были и ошибка уходит автору.
  */
 export async function updateToken(
+  source: string | TokenbookConfig,
+  id: string,
+  type: string,
+  change: TokenChange,
+  cwd?: string
+): Promise<{ id: string }> {
+  return withProjectLock(projectRoot(source, cwd), () =>
+    updateTokenFiles(source, id, type, change, cwd)
+  );
+}
+
+async function updateTokenFiles(
   source: string | TokenbookConfig,
   id: string,
   type: string,
@@ -996,10 +1034,6 @@ async function saveTokenFiles(
     }
     writes.set(target, contents);
   }
-  const readTokenFile = async (file: string) => {
-    const { target, text } = await readSnapshot(file);
-    return writes.get(target)?.after ?? text;
-  };
   let afterConfig = config;
   if (configFile) {
     const pending = writes.get(configFile.target);
@@ -1007,7 +1041,14 @@ async function saveTokenFiles(
       afterConfig = await loadConfig(configFile.file, config.rootDir, async () => pending.after);
     }
   }
-  const after = await buildModel(afterConfig, { ...editModelOptions, readTokenFile });
+  const changes = [...writes].map(([file, contents]) => ({ file, target: file, ...contents }));
+  const projected = await projectTokenFiles(changes, readSnapshot);
+  const { readTokenFile, resolveTokenFiles } = projected;
+  const after = await buildModel(afterConfig, {
+    ...editModelOptions,
+    readTokenFile,
+    resolveTokenFiles,
+  });
   const diff = diffModels(before, after);
   await validate(diff, after, afterConfig, readTokenFile, before);
 
@@ -1049,6 +1090,7 @@ async function saveTokenFiles(
       'The list of token files changed while saving. Reopen the editor and try again.'
     );
   }
+  const batch: Parameters<typeof commitProjectFiles>[0] = [...changes];
   if (rule) {
     await lstat(rule.to).then(
       () => {
@@ -1058,85 +1100,55 @@ async function saveTokenFiles(
         if (error.code !== 'ENOENT') throw error;
       }
     );
-  }
-
-  let movedRule: { dev: number; ino: number; text: Buffer } | undefined;
-  const written: string[] = [];
-  try {
-    await Promise.all(
-      [...snapshot].map(async ([file, initial]) => {
-        const { target, text } = await initial;
-        const unchanged = await realpath(file)
-          .then(async (current) => current === target && (await readFile(current, 'utf8')) === text)
-          .catch(() => false);
-        if (!unchanged) throw conflict(file);
-      })
-    );
-    for (const [file, contents] of writes) {
-      if ((await readFile(file, 'utf8')) !== contents.before) {
-        throw conflict(file);
-      }
-      await writeAtomic(file, contents.after, { trailingNewline: false });
-      written.push(file);
-    }
-    if (rule) {
-      const { dev, ino } = await lstat(rule.from);
-      const text = await readFile(rule.from);
-      try {
-        await link(rule.from, rule.to);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(ruleConflict);
-        throw error;
-      }
-      movedRule = { dev, ino, text };
-      const current = await Promise.all([lstat(rule.from), lstat(rule.to)]);
-      if (
-        current.some((entry) => entry.dev !== dev || entry.ino !== ino) ||
-        !(await readFile(rule.from)).equals(text)
-      ) {
-        throw new Error(
-          `The rule changed while saving: ${relativePath(config.rootDir, rule.from)}`
-        );
-      }
-      await unlink(rule.from);
-    }
-    await writeChangelog(config.rootDir, diff);
-  } catch (error) {
-    const failed: string[] = [];
-    if (movedRule && rule) {
-      try {
-        const { dev, ino } = await lstat(rule.to);
-        if (
-          dev !== movedRule.dev ||
-          ino !== movedRule.ino ||
-          !(await readFile(rule.to)).equals(movedRule.text)
-        ) {
-          throw new Error(`The rule changed while saving: ${rule.to}`);
-        }
-        await link(rule.to, rule.from);
-        await unlink(rule.to);
-      } catch {
-        failed.push(rule.from, rule.to);
-      }
-    }
-    const restored = await Promise.allSettled(
-      written.map(async (file) => {
-        const contents = writes.get(file)!;
-        if ((await readFile(file, 'utf8')) !== contents.after) {
-          throw new Error(`The file changed while saving: ${file}`);
-        }
-        await writeAtomic(file, contents.before, { trailingNewline: false });
-      })
-    );
-    failed.push(...written.filter((_, index) => restored[index].status === 'rejected'));
-    if (failed.length) {
-      throw new Error(
-        `${(error as Error).message}. Check files that could not be restored: ${failed.join(', ')}`,
-        { cause: error }
+    const target = await realpath(rule.from);
+    const info = await lstat(rule.from);
+    const before = info.isSymbolicLink()
+      ? { link: await readlink(rule.from) }
+      : await readFile(target);
+    const pending = info.isSymbolicLink() ? undefined : writes.get(target);
+    if (pending)
+      batch.splice(
+        batch.findIndex(({ file }) => file === target),
+        1
       );
-    }
-    throw error;
+    const parent = await realpath(dirname(rule.from));
+    batch.push(
+      {
+        file: rule.to,
+        target: join(parent, basename(rule.to)),
+        before: null,
+        after: pending?.after ?? before,
+        mode: info.mode,
+      },
+      { file: rule.from, target: join(parent, basename(rule.from)), before, after: null }
+    );
   }
+  const journal = changelogChange(config.rootDir, diff);
+  if (journal) batch.push(journal);
+
+  await commitProjectFiles(batch, {
+    verifyBefore: async () => {
+      await Promise.all(
+        [...snapshot].map(async ([file, initial]) => {
+          const { target, text } = await initial;
+          const unchanged = await realpath(file)
+            .then(
+              async (current) => current === target && (await readFile(current, 'utf8')) === text
+            )
+            .catch(() => false);
+          if (!unchanged) throw conflict(file);
+        })
+      );
+      await projected.verify(afterConfig, false);
+    },
+    verifyAfter: async () => {
+      await projected.verify(afterConfig, true);
+      if (configFile) {
+        const { file, target, text } = configFile;
+        await verifyProjectFile({ file, target, before: text }, writes.get(target)?.after ?? text);
+      }
+    },
+  });
 }
 
 export interface TokenCreate {
@@ -1149,6 +1161,14 @@ export interface TokenCreate {
 
 /** Добавляет токен в подключённый файл, сохраняя его формат. */
 export async function createToken(
+  source: string | TokenbookConfig,
+  input: TokenCreate,
+  cwd?: string
+): Promise<{ id: string }> {
+  return withProjectLock(projectRoot(source, cwd), () => createTokenFile(source, input, cwd));
+}
+
+async function createTokenFile(
   source: string | TokenbookConfig,
   { id, type, file: path, value, description }: TokenCreate,
   cwd?: string
@@ -1237,6 +1257,17 @@ export async function createToken(
 
 /** Удаляет все определения токена, включая переопределения в темах. */
 export async function deleteToken(
+  source: string | TokenbookConfig,
+  id: string,
+  cwd?: string,
+  revision?: string
+): Promise<void> {
+  return withProjectLock(projectRoot(source, cwd), () =>
+    deleteTokenFiles(source, id, cwd, revision)
+  );
+}
+
+async function deleteTokenFiles(
   source: string | TokenbookConfig,
   id: string,
   cwd?: string,
@@ -1344,26 +1375,55 @@ export async function writeContext(
   source: string | TokenbookConfig,
   { out, cwd }: { out?: string; cwd?: string } = {}
 ): Promise<ContextWrite> {
-  const config = await loadConfig(source, cwd);
-  const model = await buildModel(config);
+  const initial = await loadConfig(source, cwd);
   // Папка копий из «Настроек» (`context.dir`) — только внутри проекта, как пути файлов стилей.
   // `out` (флаг CLI) и `output` (папка сборки) задаёт сам автор, их не ограничиваем.
-  const own = config.context?.dir?.trim();
-  const dir = out
-    ? resolve(out)
-    : own
-      ? insideRoot(config.rootDir, own)
-      : resolve(config.rootDir, config.output || 'tokenbook-static');
-  await mkdir(dir, { recursive: true });
-  const contents = contextFiles(model, { baseUrl: (config.basePath ?? '').replace(/\/+$/, '') });
-  const files = [];
-  for (const file of enabledContextFiles(model)) {
-    const before = await readFile(join(dir, file), 'utf8').catch(() => null);
-    const changed = before !== contents[file];
-    if (changed) await writeFile(join(dir, file), contents[file]);
-    files.push({ file, bytes: Buffer.byteLength(contents[file]), changed });
-  }
-  return { dir: relativePath(config.rootDir, dir) || '.', files };
+  const output = (config: ResolvedConfig) =>
+    out
+      ? resolve(out)
+      : config.context?.dir?.trim()
+        ? insideRoot(config.rootDir, config.context.dir.trim())
+        : resolve(config.rootDir, config.output || 'tokenbook-static');
+  const initialDir = output(initial);
+  const owner = await access(join(initial.rootDir, '.tokenbook'), constants.W_OK)
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return access(initial.rootDir, constants.W_OK);
+    })
+    .then(
+      () => initial.rootDir,
+      (error: NodeJS.ErrnoException) => {
+        if (!['EACCES', 'EPERM', 'EROFS'].includes(error.code ?? '')) throw error;
+        return initialDir;
+      }
+    );
+  return withProjectLock(owner, async () => {
+    const config = await loadConfig(source, cwd);
+    const dir = output(config);
+    if (owner !== initial.rootDir && dir !== initialDir) {
+      throw new Error('The output folder changed while saving. Try again.');
+    }
+    const model = await buildModel(config);
+    const contents = contextFiles(model, { baseUrl: (config.basePath ?? '').replace(/\/+$/, '') });
+    const enabled = enabledContextFiles(model);
+    const changes = await Promise.all(
+      enabled.map((file) => planProjectChange(join(dir, file), contents[file]))
+    );
+    await commitProjectFiles(changes, {
+      protect: {
+        config,
+        configFile: typeof source === 'string' ? resolve(cwd ?? process.cwd(), source) : undefined,
+      },
+    });
+    return {
+      dir: relativePath(config.rootDir, dir) || '.',
+      files: enabled.map((file, index) => ({
+        file,
+        bytes: Buffer.byteLength(contents[file]),
+        changed: changes[index].before !== contents[file],
+      })),
+    };
+  });
 }
 
 // ─── Файлы стилей и логотип ──────────────────────────────────────────────────
@@ -1396,40 +1456,49 @@ export async function writeGenerated(
   cwd?: string,
   { keepExisting = false }: { keepExisting?: boolean } = {}
 ): Promise<GenerateWrite> {
-  const config = await loadConfig(source, cwd);
-  const model = await buildModel(config);
-  const files: GenerateWrite['files'] = [];
-  const kept: string[] = [];
-  for (const item of model.generate) {
-    if (!item.path?.trim()) continue;
-    const path = item.path.trim();
-    // Папка вместо файла (`src/styles/`) — имя файла по умолчанию для формата.
-    const target = insideRoot(
-      config.rootDir,
-      /[\\/]$/.test(path) ? join(path, GENERATE_FILES[item.format]) : path
-    );
-    const content = generateFile(model, item.format);
-    const before = await readFile(target, 'utf8').catch(() => null);
-    if (keepExisting && before !== null) {
-      kept.push(relativePath(config.rootDir, target));
-      continue;
+  return withProjectLock(projectRoot(source, cwd), async () => {
+    const config = await loadConfig(source, cwd);
+    const model = await buildModel(config);
+    const files: GenerateWrite['files'] = [];
+    const kept: string[] = [];
+    const changes: Awaited<ReturnType<typeof planProjectChange>>[] = [];
+    for (const item of model.generate) {
+      if (!item.path?.trim()) continue;
+      const path = item.path.trim();
+      // Папка вместо файла (`src/styles/`) — имя файла по умолчанию для формата.
+      const target = insideRoot(
+        config.rootDir,
+        /[\\/]$/.test(path) ? join(path, GENERATE_FILES[item.format]) : path
+      );
+      const content = generateFile(model, item.format);
+      const change = await planProjectChange(target, content);
+      const outputPath = relativePath(config.rootDir, target);
+      if (keepExisting && change.before !== null) {
+        kept.push(outputPath);
+        continue;
+      }
+      change.skipExisting = keepExisting;
+      changes.push(change);
+      files.push({
+        format: item.format,
+        path: outputPath,
+        bytes: Buffer.byteLength(content),
+        changed: change.before !== content,
+      });
     }
-    const changed = before !== content;
-    if (changed) {
-      await mkdir(dirname(target), { recursive: true });
-      await writeAtomic(target, content);
+    if (files.length === 0 && kept.length === 0) {
+      throw new Error('No file has a path: set it in Settings → Pages');
     }
-    files.push({
-      format: item.format,
-      path: relativePath(config.rootDir, target),
-      bytes: Buffer.byteLength(content),
-      changed,
+    const result = await commitProjectFiles(changes, {
+      protect: {
+        config,
+        configFile: typeof source === 'string' ? resolve(cwd ?? process.cwd(), source) : undefined,
+      },
     });
-  }
-  if (files.length === 0 && kept.length === 0) {
-    throw new Error('No file has a path: set it in Settings → Pages');
-  }
-  return { files, kept };
+    const skipped = new Set(result.skipped.map((file) => relativePath(config.rootDir, file)));
+    kept.push(...skipped);
+    return { files: files.filter(({ path }) => !skipped.has(path)), kept };
+  });
 }
 
 /** Сохраняет загруженный логотип рядом с конфигом; путь вернётся в форму, а в конфиг попадёт при «Сохранить». */
@@ -1438,7 +1507,6 @@ export async function saveLogo(
   input: { variant: 'light' | 'dark'; name: string; data: string },
   cwd?: string
 ): Promise<{ path: string }> {
-  const config = await loadConfig(source, cwd);
   const ext = extname(input.name).toLowerCase();
   if (!LOGO_TYPES[ext]) throw new Error('Logo must be svg, png, jpg, webp or gif');
   const bytes = Buffer.from(input.data, 'base64');
@@ -1447,9 +1515,18 @@ export async function saveLogo(
     throw new Error(`The logo is larger than ${LOGO_MAX_BYTES / 1024} KB`);
   }
   const path = `tokenbook-logo${input.variant === 'dark' ? '-dark' : ''}${ext}`;
-  const file = insideRoot(config.rootDir, path);
-  await writeFile(file, bytes);
-  return { path };
+  return withProjectLock(projectRoot(source, cwd), async () => {
+    const config = await loadConfig(source, cwd);
+    const file = insideRoot(config.rootDir, path);
+    const change = await planProjectChange(file, bytes);
+    await commitProjectFiles([change], {
+      protect: {
+        config: { ...config, brand: undefined },
+        configFile: typeof source === 'string' ? resolve(cwd ?? process.cwd(), source) : undefined,
+      },
+    });
+    return { path };
+  });
 }
 
 // ─── Свои языки ──────────────────────────────────────────────────────────────
@@ -1485,27 +1562,34 @@ export async function saveTranslation(
   input: { code: string; strings: unknown },
   cwd?: string
 ): Promise<{ path: string; done: number; total: number }> {
-  const config = await loadConfig(source, cwd);
   checkLocaleCode(input.code);
   const template = localeTemplate();
   const fresh = cleanTranslations(input.strings, template);
   if (Object.keys(fresh).length === 0) {
     throw new Error('The file has no strings from the template: use the downloaded file as a base');
   }
-  const path = config.translations?.[input.code] ?? `locales/${input.code}.json`;
-  insideRoot(config.rootDir, path);
-  // Файл мог появиться раньше, чем язык подключили в «Настройках»: дополняем его, а не затираем.
-  // Нет файла — начинаем с пустого; сломанный файл не перезаписываем молча.
-  const file = insideRoot(config.rootDir, path);
-  const before: Record<string, string> = await access(file).then(
-    () => readTranslation(file, template),
-    () => ({})
-  );
-  const merged = Object.fromEntries(
-    Object.keys(template)
-      .filter((key) => key in before || key in fresh)
-      .map((key) => [key, fresh[key] ?? before[key]])
-  );
-  await writeTranslation(config.rootDir, input.code, merged, path);
-  return { path, ...coverage(merged, template) };
+  return withProjectLock(projectRoot(source, cwd), async () => {
+    const config = await loadConfig(source, cwd);
+    const { [input.code]: configured, ...translations } = config.translations ?? {};
+    const path = configured ?? `locales/${input.code}.json`;
+    const file = insideRoot(config.rootDir, path);
+    const change = await planProjectChange(file, '');
+    if (change.before !== null && typeof change.before !== 'string') {
+      throw new Error(`Cannot read the translation ${file}: the file link has no target`);
+    }
+    const before =
+      change.before === null ? {} : await readTranslation(file, template, change.before);
+    const merged = Object.fromEntries(
+      Object.keys(template)
+        .filter((key) => key in before || key in fresh)
+        .map((key) => [key, fresh[key] ?? before[key]])
+    );
+    await commitProjectFiles([{ ...change, after: `${JSON.stringify(merged, null, 2)}\n` }], {
+      protect: {
+        config: { ...config, translations },
+        configFile: typeof source === 'string' ? resolve(cwd ?? process.cwd(), source) : undefined,
+      },
+    });
+    return { path, ...coverage(merged, template) };
+  });
 }

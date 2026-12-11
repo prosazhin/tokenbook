@@ -118,6 +118,29 @@ describe('translations', () => {
     assert.equal(readFileSync(join(dir, 'locales/de.json'), 'utf8'), '{ oops');
   });
 
+  it('merges concurrent saves and never rewrites a token file as a translation', async () => {
+    const dir = await fixture(files);
+    const source = join(dir, 'tokenbook.config.json');
+    await Promise.all([
+      saveTranslation(source, { code: 'de', strings: { 'site.theme': 'Thema' } }),
+      saveTranslation(source, { code: 'de', strings: { 'site.language': 'Sprache' } }),
+    ]);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'locales/de.json'), 'utf8')), {
+      'site.theme': 'Thema',
+      'site.language': 'Sprache',
+    });
+
+    const tokenPath = 'tokens.json';
+    const original = '{"size":{"$type":"number","$value":1}}\n';
+    writeFileSync(join(dir, tokenPath), original);
+    writeFileSync(source, JSON.stringify({ source: [tokenPath], translations: { de: tokenPath } }));
+    await assert.rejects(
+      saveTranslation(source, { code: 'de', strings: { 'site.theme': 'Thema' } }),
+      /output would overwrite or become a project input/
+    );
+    assert.equal(readFileSync(join(dir, tokenPath), 'utf8'), original);
+  });
+
   it('saves a translation next to the config, merges later parts and loads it', async () => {
     const dir = await fixture(files);
     const source = join(dir, 'tokenbook.config.json');

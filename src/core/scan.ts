@@ -75,32 +75,42 @@ export async function scanUsage(
 
   const uses = new Map<string, { uses: number; files: Set<string> }>();
   const hardcoded: UsageReport['hardcoded'] = [];
-  for (const file of found) {
-    const name = relative(options.cwd, file);
-    for (const [index, line] of (await readFile(file, 'utf8')).split('\n').entries()) {
-      for (const match of line.matchAll(/--[\w-]+/g)) {
-        const id = byVar.get(match[0]);
-        if (!id || /^\s*:/.test(line.slice(match.index + match[0].length))) continue;
-        const entry = uses.get(id) ?? { uses: 0, files: new Set<string>() };
-        entry.uses += 1;
-        entry.files.add(file);
-        uses.set(id, entry);
-      }
+  const files = [...found];
+  for (let start = 0; start < files.length; start += 32) {
+    const batch = files.slice(start, start + 32);
+    const texts = await Promise.all(batch.map((file) => readFile(file, 'utf8')));
+    for (const [offset, file] of batch.entries()) {
+      const name = relative(options.cwd, file);
+      for (const [index, line] of texts[offset].split('\n').entries()) {
+        for (const match of line.matchAll(/--[\w-]+/g)) {
+          const id = byVar.get(match[0]);
+          if (!id || /^\s*:/.test(line.slice(match.index + match[0].length))) continue;
+          const entry = uses.get(id) ?? { uses: 0, files: new Set<string>() };
+          entry.uses += 1;
+          entry.files.add(file);
+          uses.set(id, entry);
+        }
 
-      if (/^\s*(\/\/|\/?\*)/.test(line)) continue;
-      for (const match of line.matchAll(
-        /(?<![\w&/])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b/gi
-      )) {
-        // Якорь ссылки (`href="#add"`, `url(#fade)`) — не цвет, хотя и похож на hex.
-        if (NOT_A_COLOR.test(line.slice(0, match.index))) continue;
-        let value = match[0].toLowerCase();
-        if (value.length <= 5) value = `#${[...value.slice(1)].map((c) => c + c).join('')}`;
-        hardcoded.push({ file: name, line: index + 1, value: match[0], token: byValue.get(value) });
-      }
-      for (const match of line.matchAll(/(?<![\w.-])(\d+(?:\.\d+)?)px\b/g)) {
-        const token = byValue.get(match[0].toLowerCase());
-        if (token && Number(match[1]) > 0) {
-          hardcoded.push({ file: name, line: index + 1, value: match[0], token });
+        if (/^\s*(\/\/|\/?\*)/.test(line)) continue;
+        for (const match of line.matchAll(
+          /(?<![\w&/])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b/gi
+        )) {
+          // Якорь ссылки (`href="#add"`, `url(#fade)`) — не цвет, хотя и похож на hex.
+          if (NOT_A_COLOR.test(line.slice(0, match.index))) continue;
+          let value = match[0].toLowerCase();
+          if (value.length <= 5) value = `#${[...value.slice(1)].map((c) => c + c).join('')}`;
+          hardcoded.push({
+            file: name,
+            line: index + 1,
+            value: match[0],
+            token: byValue.get(value),
+          });
+        }
+        for (const match of line.matchAll(/(?<![\w.-])(\d+(?:\.\d+)?)px\b/g)) {
+          const token = byValue.get(match[0].toLowerCase());
+          if (token && Number(match[1]) > 0) {
+            hardcoded.push({ file: name, line: index + 1, value: match[0], token });
+          }
         }
       }
     }

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import fs, { mkdir, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { promisify } from 'node:util';
 import {
   connectImport,
   fetchFigmaVariables,
@@ -11,7 +15,9 @@ import {
   planImport,
   runImport,
   saveFigma,
+  writeImport,
 } from '../src/core/import.ts';
+import { deleteToken } from '../src/core/edit.ts';
 import { loadTokenbook } from '../src/core/load.ts';
 import { fixture } from './helpers.ts';
 
@@ -85,6 +91,203 @@ describe('importTarget', () => {
 });
 
 describe('runImport', () => {
+  for (const phase of ['CLI staging', 'CLI publication', 'editor staging']) {
+    it(`rejects an import when an external edit changes the config during ${phase}`, async (t) => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['old.json', 'incoming/*.json'] },
+        'old.json': { space: { old: { $type: 'number', $value: 1 } } },
+        'new.json': { space: { new: { $type: 'number', $value: 2 } } },
+      });
+      const root = await fs.realpath(dir);
+      const config = join(dir, 'tokenbook.config.json');
+      const switched = JSON.stringify({ source: ['new.json', 'incoming/*.json'] });
+      const incoming = join(root, 'incoming');
+      const { writeFile, link } = fs;
+      const staging = t.mock.method(
+        fs,
+        'writeFile',
+        async (...args: Parameters<typeof writeFile>) => {
+          if (
+            phase.endsWith('staging') &&
+            String(args[0]).startsWith(incoming) &&
+            String(args[0]).endsWith('.tokenbook.tmp')
+          ) {
+            await writeFile(config, switched);
+          }
+          return writeFile(...args);
+        }
+      );
+      const publish = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+        await link(...args);
+        if (phase === 'CLI publication' && args[1] === join(incoming, 'overlay.json')) {
+          await writeFile(config, switched);
+        }
+      });
+      syncBuiltinESMExports();
+      try {
+        if (phase === 'editor staging') {
+          const result = await runImport(config, {
+            format: 'yaml',
+            from: 'files',
+            out: 'incoming',
+            write: true,
+            connect: true,
+            files: [{ name: 'overlay.yaml', text: 'space: { alias: { $value: "{space.old}" } }' }],
+          });
+          assert.match(result.connectError ?? '', /configuration changed during import/);
+        } else {
+          await assert.rejects(
+            writeImport(
+              {
+                outputs: { 'overlay.json': { space: { alias: { $value: '{space.old}' } } } },
+                themes: [],
+                warnings: [],
+              },
+              incoming,
+              config
+            ),
+            /configuration changed during import/
+          );
+        }
+      } finally {
+        staging.mock.restore();
+        publish.mock.restore();
+        syncBuiltinESMExports();
+      }
+      assert.equal(readFileSync(config, 'utf8'), switched);
+      assert.equal(existsSync(join(incoming, 'overlay.json')), false);
+      assert.equal((await loadTokenbook(config)).count, 1);
+    });
+  }
+
+  it(
+    'prevents deleting a token while a CLI import is publishing a reference to it',
+    { timeout: 5000 },
+    async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['tokens/*.json'] },
+        'tokens/base.json': {
+          space: {
+            $type: 'dimension',
+            base: { $value: { value: 4, unit: 'px' } },
+            other: { $value: { value: 8, unit: 'px' } },
+          },
+        },
+      });
+      const config = join(dir, 'tokenbook.config.json');
+      const target = join(dir, 'tokens/overlay.json');
+      const physicalTarget = join(await fs.realpath(join(dir, 'tokens')), 'overlay.json');
+      const lock = join(dir, '.tokenbook/import.lock');
+      const beforePublish = Promise.withResolvers<void>();
+      const allowPublish = Promise.withResolvers<void>();
+      const deleting = Promise.withResolvers<void>();
+      const { link, rename } = fs;
+      let publishing = false;
+      fs.link = async (from, to) => {
+        if (to === physicalTarget) {
+          publishing = true;
+          beforePublish.resolve();
+          await allowPublish.promise;
+        }
+        await link(from, to);
+      };
+      fs.rename = async (from, to) => {
+        if (to === lock && publishing) deleting.resolve();
+        await rename(from, to);
+      };
+      syncBuiltinESMExports();
+      const importing = writeImport(
+        {
+          outputs: { 'overlay.json': { space: { alias: { $value: '{space.base}' } } } },
+          themes: [],
+          warnings: [],
+        },
+        join(dir, 'tokens'),
+        config
+      );
+      try {
+        await Promise.race([beforePublish.promise, importing]);
+        const deleteResult = deleteToken(config, 'space.base').then(
+          () => null,
+          (error: unknown) => error
+        );
+        await Promise.race([deleting.promise, deleteResult]);
+        allowPublish.resolve();
+        assert.deepEqual((await importing).written, [target]);
+        const error = await deleteResult;
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /space\.base/);
+        assert.equal((await loadTokenbook(config)).count, 3);
+      } finally {
+        allowPublish.resolve();
+        await importing.catch(() => undefined);
+        fs.link = link;
+        fs.rename = rename;
+        syncBuiltinESMExports();
+      }
+    }
+  );
+
+  it('serializes imports from separate CLI and editor processes', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['tokens/*.json'] },
+      'tokens/base.json': {
+        space: {
+          $type: 'dimension',
+          first: { $value: { value: 1, unit: 'px' } },
+          second: { $value: { value: 2, unit: 'px' } },
+        },
+      },
+      'overlay-cli.yaml': 'space: { first: { $value: "{space.second}" } }',
+    });
+    const config = join(dir, 'tokenbook.config.json');
+    const run = promisify(execFile);
+    const exited = await run(process.execPath, ['-p', 'process.pid']);
+    const staleLock = join(dir, '.tokenbook/import.lock');
+    await mkdir(staleLock, { recursive: true });
+    await writeFile(join(staleLock, `${exited.stdout.trim()}-import-lock-test`), '');
+    const [cli, editor] = await Promise.allSettled([
+      run(process.execPath, [
+        'bin/tokenbook.mjs',
+        'import',
+        'yaml',
+        join(dir, 'overlay-cli.yaml'),
+        '--config',
+        config,
+        '--out',
+        join(dir, 'tokens'),
+      ]),
+      run(process.execPath, [
+        '--input-type=module',
+        '-e',
+        `
+import { runImport } from './dist/index.js';
+const result = await runImport(process.argv[1], {
+  format: 'yaml',
+  from: 'files',
+  files: [{ name: 'overlay-editor.yaml', text: 'space: { second: { $value: "{space.first}" } }' }],
+  write: true,
+  connect: true,
+});
+if (result.connectError) {
+  console.error(result.connectError);
+  process.exitCode = 1;
+}
+`,
+        config,
+      ]),
+    ]);
+    assert.ok(cli.status !== editor.status, JSON.stringify([cli, editor]));
+    const rejected = cli.status === 'rejected' ? cli : editor;
+    assert.equal(rejected.status, 'rejected');
+    assert.match(rejected.reason.stderr, /Circular reference/);
+    assert.equal((await loadTokenbook(config)).count, 2);
+    assert.equal(
+      readdirSync(join(dir, '.tokenbook')).filter((file) => file !== 'write-revision').length,
+      0
+    );
+  });
+
   it('shows the result first and writes only on request, never over existing files', async () => {
     const dir = await project();
     const config = join(dir, 'tokenbook.config.json');
@@ -147,6 +350,36 @@ describe('runImport', () => {
     });
     assert.ok(result.connectError);
     assert.equal(readFileSync(brokenConfig, 'utf8'), before);
+    assert.equal(existsSync(join(broken, 'tokens/a.json')), false);
+  });
+
+  it('validates new files against existing source globs even without connecting the folder', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['collections/**/*.{json,dtcg}'] },
+      'collections/base.json': {
+        space: { $type: 'dimension', base: { $value: { value: 4, unit: 'px' } } },
+      },
+    });
+    const config = join(dir, 'tokenbook.config.json');
+    const request = {
+      format: 'tokens-studio',
+      from: 'files',
+      out: 'collections/imported/nested',
+      files: [
+        { name: 'good.json', text: JSON.stringify(studio) },
+        {
+          name: 'broken.json',
+          text: '{"color":{"broken":{"value":"{color.missing}","type":"color"}}}',
+        },
+      ],
+      write: true,
+    } as const;
+    await assert.rejects(
+      runImport(config, { ...request, files: [...request.files] }),
+      /color\.missing/
+    );
+    assert.equal(existsSync(join(dir, 'collections/imported')), false);
+    assert.equal((await loadTokenbook(config)).count, 1);
   });
 
   it('rejects bad input with a readable message', async () => {
@@ -180,6 +413,19 @@ describe('connectImport', () => {
 });
 
 describe('Figma access', () => {
+  it('keeps existing gitignore rules and refuses to replace corrupt Figma settings', async () => {
+    const dir = await fixture({
+      '.tokenbook/.gitignore': 'private-*\n',
+      '.tokenbook/figma.json': '{ invalid',
+    });
+    await assert.rejects(saveFigma(dir, { fileKey: 'AbC123' }));
+    assert.equal(readFileSync(join(dir, '.tokenbook/figma.json'), 'utf8'), '{ invalid');
+    const other = await fixture({ '.tokenbook/.gitignore': 'private-*\n' });
+    await saveFigma(other, { fileKey: 'AbC123' });
+    assert.equal(readFileSync(join(other, '.tokenbook/.gitignore'), 'utf8'), 'private-*\n');
+    assert.equal((await figmaStatus(other, {})).fileKey, 'AbC123');
+  });
+
   it('reads the file key from an address and takes the token only from the environment', async () => {
     assert.equal(figmaFileKey('https://www.figma.com/design/AbC123/Name?node-id=1-2'), 'AbC123');
     assert.equal(figmaFileKey(' AbC-123 '), 'AbC-123');

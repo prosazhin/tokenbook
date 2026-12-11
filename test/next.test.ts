@@ -5,9 +5,92 @@ import { join, resolve } from 'node:path';
 import { it } from 'node:test';
 import { promisify } from 'node:util';
 import type { ContextJson } from '../src/core/context.ts';
+import type { TokenCardData } from '../src/ui/TokenDialog.tsx';
 import { fixture, px } from './helpers.ts';
 
 const run = promisify(execFile);
+
+it('retries a rejected production model after the config is fixed', async () => {
+  const dir = await fixture({ 'tokenbook.config.json': '{', 'tokens.json': {} });
+  await run(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(/^next\\/(navigation|link|dynamic)$/.test(specifier) ? specifier + '.js' : specifier, context);
+  },
+  load(url, context, next) {
+    return url.endsWith('.css')
+      ? { shortCircuit: true, source: '', format: 'module' }
+      : next(url, context);
+  },
+});
+const { createTokenbook } = await import('./dist/next/index.js');
+const config = process.argv[1];
+const app = createTokenbook({ config });
+await assert.rejects(app.getModel(), /Invalid JSON/);
+await writeFile(config, JSON.stringify({ source: ['tokens.json'] }));
+const model = await app.getModel();
+assert.equal(model.count, 0);
+assert.equal(await app.getModel(), model);
+`,
+      join(dir, 'tokenbook.config.json'),
+    ],
+    { env: { ...process.env, NODE_ENV: 'production' } }
+  );
+});
+
+it('versions card URLs when the model changes', async () => {
+  const dir = await fixture({
+    'tokenbook.config.json': { source: ['tokens.json'], locales: ['en'] },
+    'tokens.json': { space: { $type: 'dimension', base: { $value: px(4) } } },
+  });
+  await run(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { registerHooks } from 'node:module';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(/^next\\/(navigation|link|dynamic)$/.test(specifier) ? specifier + '.js' : specifier, context);
+  },
+  load(url, context, next) {
+    return url.endsWith('.css') ? { shortCircuit: true, source: '', format: 'module' } : next(url, context);
+  },
+});
+const { createTokenbook } = await import('./dist/next/index.js');
+const dir = process.argv[1];
+const options = { config: join(dir, 'tokenbook.config.json'), cardUrl: '/cards' };
+const app = createTokenbook(options);
+const [oldParams] = await app.cardRoute.generateStaticParams();
+assert.deepEqual(await createTokenbook(options).cardRoute.generateStaticParams(), [oldParams]);
+const get = (app, params) => app.cardRoute.GET(new Request('http://localhost'), { params: Promise.resolve(params) });
+assert.equal((await (await get(app, oldParams)).json()).tokens['space.base'].modes.default.css, '4px');
+await writeFile(join(dir, 'tokens.json'), JSON.stringify({ space: { $type: 'dimension', base: { $value: { value: 8, unit: 'px' } } } }));
+const updated = createTokenbook(options);
+const [newParams] = await updated.cardRoute.generateStaticParams();
+assert.notEqual(newParams.file, oldParams.file);
+assert.equal((await get(updated, oldParams)).status, 404);
+assert.equal((await (await get(updated, newParams)).json()).tokens['space.base'].modes.default.css, '8px');
+`,
+      dir,
+    ],
+    { env: { ...process.env, NODE_ENV: 'production' } }
+  );
+});
 
 it(
   'packs the public entry points and mounts the packaged app in Next.js',
@@ -39,6 +122,7 @@ export const tokenbook = createTokenbook({
   config: 'tokenbook.config.json',
   route: '/system',
   contextUrl: '/docs/system',
+  cardUrl: '/docs/system/card-files',
   basePath: '/docs',
   trailingSlash: true,
 });\n`,
@@ -50,6 +134,11 @@ export default tokenbook.Page;\n`,
         'app/system/tokens.json/route.js': `import { tokenbook } from '../tokenbook.js';
 export const dynamic = 'force-static';
 export const GET = tokenbook.contextRoute('tokens.json');\n`,
+        'app/system/card-files/[locale]/[file]/route.js': `import { tokenbook } from '../../../tokenbook.js';
+export const dynamic = 'force-static';
+export const dynamicParams = false;
+export const GET = tokenbook.cardRoute.GET;
+export const generateStaticParams = tokenbook.cardRoute.generateStaticParams;\n`,
       },
       resolve('.tokenbook')
     );
@@ -117,6 +206,13 @@ assert.equal(tokens[0].values.default.css, '8px');
     assert.match(html, /<title>Tokens — Mounted docs<\/title>/);
     assert.match(html, /<header>Host application<\/header>/);
     assert.match(html, /href="\/docs\/system\/tokens\/\?token=space\.base"/);
+    assert.match(html, /\/docs\/system\/card-files\/en/);
+    const cardsDir = join(project, 'out/system/card-files/en');
+    const [cardsFile] = await readdir(cardsDir);
+    assert.match(cardsFile, /^0-([a-f0-9]{20})\.json$/);
+    assert.ok(html.includes(cardsFile.slice(2, -5)));
+    const cards = JSON.parse(await readFile(join(cardsDir, cardsFile), 'utf8')) as TokenCardData;
+    assert.equal(cards.tokens['space.base'].modes.default.css, '8px');
     const chunks = join(project, 'out/_next/static/chunks');
     const css = await Promise.all(
       (await readdir(chunks))

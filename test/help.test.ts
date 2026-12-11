@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { checkTokens } from '../src/core/check.ts';
 import { AUDIT_CHECKS } from '../src/core/features.ts';
 import { initFiles, parseHex } from '../src/core/init.ts';
 import { getHelpMessages, HELP_TOPICS } from '../src/i18n-help.ts';
+import { resolvedConfig } from './helpers.ts';
 
 describe('help', () => {
   it('has every topic in both languages with unique block ids', () => {
+    const english = getHelpMessages('en');
     for (const locale of ['ru', 'en']) {
       const help = getHelpMessages(locale);
       for (const topic of HELP_TOPICS) {
@@ -13,7 +16,25 @@ describe('help', () => {
         assert.ok(title && lead && blocks.length > 0, `${locale}/${topic}`);
         const ids = blocks.map((block) => block.id);
         assert.equal(new Set(ids).size, ids.length, `${locale}/${topic}: repeated block id`);
+        assert.deepEqual(
+          ids,
+          english.topics[topic].blocks.map((block) => block.id)
+        );
       }
+    }
+  });
+
+  it('uses a token format example that passes check in both languages', async () => {
+    for (const locale of ['ru', 'en']) {
+      const example = getHelpMessages(locale).topics.tokens.blocks.find(
+        ({ id }) => id === 'format'
+      );
+      assert.ok(example?.code, locale);
+      const config = await resolvedConfig({ 'tokens/example.json': example.code }, { locale });
+      const report = await checkTokens(config);
+      assert.equal(report.tokens, 1, locale);
+      assert.deepEqual(report.errors, [], locale);
+      assert.deepEqual(report.warnings, [], locale);
     }
   });
 

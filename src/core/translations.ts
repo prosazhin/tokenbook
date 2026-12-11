@@ -1,8 +1,8 @@
 // Свои языки интерфейса: файлы переводов рядом с конфигом (`translations` в конфиге).
 // Файл — плоский JSON «ключ → текст», ключи те же, что в шаблоне; непереведённое остаётся английским.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
 import { auditEnglish } from '../i18n-audit.ts';
 import { cleanTranslations, translationTemplate } from '../i18n-custom.ts';
 import { BUILT_IN_LOCALES as BUILT_IN, BUNDLED_LOCALES } from '../i18n-locales.ts';
@@ -40,10 +40,10 @@ export function checkLocaleCode(code: string, taken: string[] = []) {
 }
 
 /** Файл переводов → набор строк. Нет файла или это не JSON — ошибка с путём. */
-export async function readTranslation(file: string, template = localeTemplate()) {
+export async function readTranslation(file: string, template = localeTemplate(), text?: string) {
   let raw: unknown;
   try {
-    raw = JSON.parse(await readFile(file, 'utf8'));
+    raw = JSON.parse(text ?? (await readFile(file, 'utf8')));
   } catch (error) {
     throw new Error(`Cannot read the translation ${file}: ${(error as Error).message}`);
   }
@@ -83,16 +83,3 @@ export const coverage = (translation: Record<string, string>, template = localeT
   done: Object.keys(translation).length,
   total: Object.keys(template).length,
 });
-
-/** Записывает файл переводов рядом с конфигом (создаёт папку) и возвращает путь от папки конфига. */
-export async function writeTranslation(
-  rootDir: string,
-  code: string,
-  translation: Record<string, string>,
-  path = `locales/${code}.json`
-) {
-  const file = resolve(rootDir, path);
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, `${JSON.stringify(translation, null, 2)}\n`);
-  return path;
-}

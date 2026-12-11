@@ -1,8 +1,47 @@
 import assert from 'node:assert/strict';
+import { readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { it } from 'node:test';
 import { chromium } from 'playwright';
 import { cli, fixture, px, startTokenbook } from './helpers.ts';
+
+it(
+  'shows a context sync warning after a successful settings save',
+  { timeout: 90_000 },
+  async (t) => {
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        title: 'Context sync',
+        source: ['tokens.json'],
+        locale: 'en',
+        locales: ['en'],
+        context: { dir: '.', sync: true },
+      },
+      'tokens.json': { gap: { $type: 'number', $value: 4 } },
+    });
+    symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'junction');
+    const origin = await startTokenbook(t, dir, 'dev');
+    const browser = await chromium.launch({ headless: true });
+    t.after(() => browser.close());
+
+    const page = await browser.newPage();
+    await page.goto(`${origin}/settings/`);
+    const title = page.getByRole('textbox', { name: 'Title', exact: true });
+    await title.fill('Saved title');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const warning = page
+      .getByRole('status')
+      .filter({ hasText: 'Context copies could not be updated' });
+    await warning.waitFor();
+    assert.match(await warning.innerText(), /inside the config folder/);
+    assert.equal(
+      JSON.parse(readFileSync(join(dir, 'tokenbook.config.json'), 'utf8')).title,
+      'Saved title'
+    );
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await warning.waitFor({ state: 'hidden' });
+  }
+);
 
 it('uses search and token cards in the published site', { timeout: 90_000 }, async (t) => {
   const dir = await fixture({
@@ -65,6 +104,11 @@ it('uses search and token cards in the published site', { timeout: 90_000 }, asy
         .locator('dialog#tb-token')
         .getByRole('heading', { name: id, exact: true })
         .waitFor();
+      await page
+        .locator('dialog#tb-token')
+        .getByText(/^(4|8|16)px$/)
+        .first()
+        .waitFor();
     } finally {
       await page.close();
     }
@@ -81,8 +125,10 @@ it('uses search and token cards in the published site', { timeout: 90_000 }, asy
       await page.goto(`${url}?from=browser&token=space.medium#space`);
       const card = page.locator('dialog#tb-token');
       await card.getByRole('heading', { name: 'space.medium', exact: true }).waitFor();
+      await card.getByText('8px', { exact: true }).first().waitFor();
       await page.keyboard.press('ArrowRight');
       await card.getByRole('heading', { name: 'space.large', exact: true }).waitFor();
+      await card.getByText('16px', { exact: true }).first().waitFor();
       await page.keyboard.press('ArrowLeft');
       await card.getByRole('heading', { name: 'space.medium', exact: true }).waitFor();
       await page.keyboard.press('Escape');
@@ -98,4 +144,52 @@ it('uses search and token cards in the published site', { timeout: 90_000 }, asy
       await page.close();
     }
   });
+
+  await t.test('loads card data on demand and can retry a failed request', async () => {
+    const page = await browser.newPage();
+    try {
+      let requests = 0;
+      await page.route('**/tokenbook-cards/**', (route) => {
+        requests += 1;
+        return requests === 1 ? route.abort() : route.continue();
+      });
+      await page.goto(`${origin}/docs/tokens/`);
+      const card = page.locator('dialog#tb-token');
+      await card.waitFor({ state: 'attached' });
+      assert.equal(requests, 0);
+      await page.locator('a[href*="token=space.medium"]').first().click();
+      await card.getByRole('button', { name: 'Retry' }).click();
+      await card.getByText('8px', { exact: true }).first().waitFor();
+      assert.equal(requests, 2);
+    } finally {
+      await page.close();
+    }
+  });
+
+  await t.test(
+    'reloads a stale page with the token and anchor intact when card JSON returns 404',
+    async () => {
+      const page = await browser.newPage();
+      try {
+        let requests = 0;
+        await page.route('**/tokenbook-cards/**', (route) => {
+          requests += 1;
+          return requests === 1 ? route.fulfill({ status: 404 }) : route.continue();
+        });
+        const url = `${origin}/docs/tokens/?from=browser&token=space.medium#space`;
+        await page.goto(url);
+        const card = page.locator('dialog#tb-token');
+        const navigation = page.waitForEvent('framenavigated', {
+          predicate: (frame) => frame === page.mainFrame(),
+        });
+        await card.getByRole('button', { name: 'Reload page' }).click();
+        await navigation;
+        await card.getByText('8px', { exact: true }).first().waitFor();
+        assert.equal(page.url(), url);
+        assert.equal(requests, 2);
+      } finally {
+        await page.close();
+      }
+    }
+  );
 });

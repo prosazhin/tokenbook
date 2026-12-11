@@ -19,20 +19,28 @@ const TokenEdit =
 const TokenCreate =
   process.env.TOKENBOOK_BUILD === '1' ? () => null : dynamic(() => import('./TokenCreate.tsx'));
 
-interface TokenDialogProps {
-  /** Токены раздела: id → токен. */
+type CardDetails = Pick<CardContext, 'findings' | 'history' | 'info' | 'rules'>;
+
+export interface TokenCardData {
   tokens: Record<string, TokenModel>;
-  context: CardContext & {
-    /** basePath сайта: ссылки в правилах — обычные `<a>` с ним. */
-    basePath: string;
-  };
+  context: CardDetails;
+}
+
+interface TokenDialogProps {
+  tokens?: TokenCardData['tokens'];
+  source?: { url: string; revision: string; sections: string[] };
+  context: Omit<CardContext, keyof CardDetails> &
+    Partial<CardDetails> & {
+      /** basePath сайта: ссылки в правилах — обычные `<a>` с ним. */
+      basePath: string;
+    };
 }
 
 /**
  * Карточка токена в диалоге по адресу `?token=<id>`: ссылкой можно поделиться, «назад» работает.
  * Ссылки на токены в правилах (`.tb-prose a`) открываются здесь же, без перезагрузки страницы.
  */
-const TokenDialog = ({ tokens, context }: TokenDialogProps) => {
+const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
   // Dialog pbcomponents выбирает начальные стили по window.innerWidth.
   // До гидрации ширина неизвестна: сервер и первый клиентский рендер без диалога.
   const mounted = useSyncExternalStore(
@@ -44,15 +52,43 @@ const TokenDialog = ({ tokens, context }: TokenDialogProps) => {
   const searchParams = useSearchParams();
   const id = searchParams.get('token');
   const editId = searchParams.get('edit');
-  const token = id && Object.hasOwn(tokens, id) ? tokens[id] : undefined;
+  const index = tokens ?? context.sectionOf;
+  const active = id && Object.hasOwn(index, id) ? id : null;
   // Пока диалог закрывается с анимацией, показываем последний токен.
-  const [shown, setShown] = useState(token);
-  if (token && token !== shown) setShown(token);
+  const [shown, setShown] = useState(active);
+  if (active && active !== shown) setShown(active);
+  const section = source && shown ? source.sections.indexOf(context.sectionOf[shown]) : -1;
+  const url =
+    source && section >= 0 ? `${source.url}/${section}-${source.revision}.json` : undefined;
+  const [cards, setCards] = useState(() => new Map<string, TokenCardData>());
+  const [failure, setFailure] = useState<{ url: string; missing?: boolean }>();
+  const [attempt, setAttempt] = useState(0);
+  const data = url ? cards.get(url) : undefined;
+  const missing = failure?.url === url && failure?.missing;
+  const card = shown ? (tokens ?? data?.tokens)?.[shown] : undefined;
+  const open = active !== null;
+  useEffect(() => {
+    if (!open || !url || data) return;
+    const request = new AbortController();
+    void fetch(url, { signal: request.signal })
+      .then(async (response) => {
+        if (!response.ok) {
+          if (!request.signal.aborted) setFailure({ url, missing: response.status === 404 });
+          return;
+        }
+        const cards = (await response.json()) as TokenCardData;
+        if (!request.signal.aborted) setCards((current) => new Map(current).set(url, cards));
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setFailure({ url });
+      });
+    return () => request.abort();
+  }, [open, url, data, attempt]);
   const t = useClientText().site;
   const edit = useEdit();
   const canEdit = process.env.TOKENBOOK_BUILD !== '1' && Boolean(edit);
   // Токен, который правится (`?edit=<id>`, кнопку ставят рядом с «Копировать»): окно правки поверх страницы.
-  const editing = canEdit && editId && Object.hasOwn(tokens, editId) ? editId : null;
+  const editing = canEdit && editId && Object.hasOwn(index, editId) ? editId : null;
   const creating = canEdit && searchParams.has('new-token');
 
   const go = (changes: { token?: string | null; edit?: string | null; 'new-token'?: null }) => {
@@ -71,8 +107,8 @@ const TokenDialog = ({ tokens, context }: TokenDialogProps) => {
   };
 
   // Соседние токены раздела: листаются кнопками и стрелками ← →, без возврата к списку.
-  const ids = Object.keys(tokens);
-  const position = token ? ids.indexOf(token.id) : -1;
+  const ids = Object.keys(index);
+  const position = active ? ids.indexOf(active) : -1;
   const prevId = position > 0 ? ids[position - 1] : undefined;
   const nextId = position >= 0 ? ids[position + 1] : undefined;
 
@@ -148,7 +184,7 @@ const TokenDialog = ({ tokens, context }: TokenDialogProps) => {
     <>
       <Dialog
         id='tb-token'
-        open={Boolean(token)}
+        open={Boolean(active)}
         onOpenChange={(open) => {
           if (!open) go({ token: null });
         }}
@@ -158,19 +194,21 @@ const TokenDialog = ({ tokens, context }: TokenDialogProps) => {
             <>
               <div className='tb:flex tb:items-start tb:justify-between tb:gap-x-8'>
                 <h2 className='tb:text-h24 tb:desktop:text-h32 tb:text-text-primary tb:tracking-[-0.02em] tb:break-all'>
-                  {shown.id}
+                  {shown}
                 </h2>
                 {canEdit && context.local && (
                   <TokenEditButton
-                    id={shown.id}
-                    href={`${editHref(context.route, context.sectionOf[shown.id], shown.id)}&token=${encodeURIComponent(shown.id)}`}
+                    id={shown}
+                    href={`${editHref(context.route, context.sectionOf[shown], shown)}&token=${encodeURIComponent(shown)}`}
                   />
                 )}
               </div>
-              <DeprecatedBadge
-                token={shown}
-                label={t.deprecated}
-              />
+              {card && (
+                <DeprecatedBadge
+                  token={card}
+                  label={t.deprecated}
+                />
+              )}
               {ids.length > 1 && position >= 0 && (
                 <div className='tb:flex tb:items-center tb:gap-x-4'>
                   <Tooltip content={`${t.prevToken} (←)`}>
@@ -206,12 +244,37 @@ const TokenDialog = ({ tokens, context }: TokenDialogProps) => {
           )}
         </Dialog.Header>
         <Dialog.Body className='tb-root'>
-          {shown && (
+          {card ? (
             <TokenCard
-              token={shown}
-              context={context}
+              token={card}
+              context={{ info: {}, rules: {}, ...context, ...data?.context }}
             />
-          )}
+          ) : url && (failure?.url === url || data) ? (
+            <div className='tb:flex tb:flex-col tb:items-start tb:gap-y-12'>
+              <p role='status'>{missing ? t.cardOutdated : t.cardLoadError}</p>
+              <Button
+                size='s'
+                theme='border'
+                onClick={() => {
+                  if (missing) {
+                    window.location.reload();
+                    return;
+                  }
+                  setFailure(undefined);
+                  setCards((current) => {
+                    const next = new Map(current);
+                    next.delete(url);
+                    return next;
+                  });
+                  setAttempt((current) => current + 1);
+                }}
+              >
+                {missing ? t.cardReload : t.cardRetry}
+              </Button>
+            </div>
+          ) : url ? (
+            <p role='status'>{t.cardLoading}</p>
+          ) : null}
         </Dialog.Body>
         <Dialog.Close aria-label={t.close} />
       </Dialog>

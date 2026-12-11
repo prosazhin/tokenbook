@@ -91,6 +91,8 @@ npx tokenbook build   # собрать сайт в tokenbook-static/
 
 В `tokenbook dev` на странице «Токены» можно создать токен. Укажите путь, тип, файл и значение. Чтобы изменить или удалить токен, откройте его редактор. Удаление убирает определения из базовых файлов и тем. Если на токен ссылаются другие токены, сначала замените ссылки. Унаследованные значения меняйте в исходной группе.
 
+Если токен, правило или настройки изменились, пока вы их редактировали, Tokenbook отклонит сохранение. Скопируйте свои правки, откройте редактор заново или обновите страницу настроек и внесите правки в актуальную версию.
+
 Чтобы добавить страницу, положите Markdown-файл в `pages/`. Общие правила храните в `rules/index.md`, правила для токена — в `rules/<id токена>.md`. Ссылка вида `{color.text.primary}` в Markdown открывает карточку токена. Примеры структуры есть в [страницах pbstyles](examples/pbstyles/pages).
 
 Откройте «Настройки» и «Помощь» в `tokenbook dev`, чтобы изменить параметры и посмотреть примеры. Типы всех полей есть в [`TokenbookConfig`](src/core/types.ts).
@@ -108,7 +110,7 @@ npx tokenbook build   # собрать сайт в tokenbook-static/
 | `diff --git HEAD`                     | Показывает изменения токенов. `--record` добавляет их в журнал                |
 | `build`                               | Собирает статический сайт                                                     |
 | `start --port 8080`                   | Запускает собранный сайт и MCP на Node.js                                     |
-| `context --out public/tokens`         | Записывает файлы для ИИ                                                       |
+| `context --out docs-context`          | Записывает файлы для ИИ в отдельную папку                                     |
 | `mcp --port 3100`                     | Запускает пробный MCP-сервер на localhost                                     |
 
 Запускайте команды через `npx tokenbook <команда>`. Полный список флагов доступен в `npx tokenbook --help`. Свой конфиг можно указать через `--config путь/к/файлу.json`.
@@ -117,13 +119,17 @@ npx tokenbook build   # собрать сайт в tokenbook-static/
 
 Загрузите папку `tokenbook-static/` на статический хостинг. Если сайт расположен по адресу вроде `/docs/`, задайте `basePath: "/docs"` в конфиге или передайте `--base-path /docs` при сборке.
 
+Используйте отдельную папку для сборки. Укажите `output` в конфиге или передайте `--out` при запуске `tokenbook build`. Если собираете с `--out`, передайте тот же путь в `tokenbook start`. Для первой сборки нужна новая или пустая папка. При повторной сборке сохраняются файлы, добавленные вручную, например `CNAME`. Если новый файл сборки должен занять путь ручного файла, сборка остановится и сохранит предыдущий сайт.
+
 Для нового проекта на GitHub Pages запустите `npx tokenbook init --github`. Мастер создаст `.github/workflows/tokenbook.yml` и задаст `basePath` по имени папки. Если имя папки отличается от имени репозитория, поправьте `basePath`. В GitHub выберите **Settings → Pages → Source → GitHub Actions**. Шаблон проверяет токены и собирает сайт с `--no-mcp`. Workflow закрепляет версию Tokenbook из команды `init`.
 
 Для ограничения доступа к сайту используйте настройки хостинга. Через `publish` и `sections[].hidden` можно выбрать содержимое публичной сборки.
 
 ## Контекст для ИИ
 
-По умолчанию статическая сборка содержит `llms.txt`, `llms-full.txt`, `tokens.md`, `tokens.json` и `DESIGN.md`. Возьмите ссылки на странице «Контекст для ИИ» или сохраните копии через `npx tokenbook context`.
+По умолчанию статическая сборка содержит `llms.txt`, `llms-full.txt`, `tokens.md`, `tokens.json` и `DESIGN.md`. Возьмите ссылки на странице «Контекст для ИИ». Чтобы сохранить копии отдельно от сайта, запустите `npx tokenbook context --out docs-context`.
+
+В `tokenbook dev` укажите в `context.dir` вложенную папку, например `docs-context`, и включите `context.sync`. Копии будут обновляться после сохранения токенов, правил или настроек. Если копии обновить не удалось, редактор покажет предупреждение, а правки останутся сохранёнными. Исправьте путь или права доступа и нажмите «Обновить копии» на странице «Контекст для ИИ».
 
 Для поиска по токенам из агента запустите сайт на хостинге с Node.js:
 
@@ -136,25 +142,42 @@ npx tokenbook start --port 8080
 
 ## Next.js App Router
 
-Смонтируйте документацию в существующем приложении:
+Подключите документацию к существующему приложению. Используйте один экземпляр Tokenbook на странице и в обработчиках маршрутов.
 
 ```tsx
-// app/docs/[[...slug]]/page.tsx
+// app/docs/tokenbook.ts
 import { createTokenbook } from 'tokenbook/next';
 
-const tokenbook = createTokenbook({
+export const tokenbook = createTokenbook({
   config: 'tokenbook.config.json',
   route: '/docs',
 });
+```
+
+```tsx
+// app/docs/[[...slug]]/page.tsx
+import { tokenbook } from '../tokenbook';
 
 export const generateStaticParams = tokenbook.generateStaticParams;
 export const generateMetadata = tokenbook.generateMetadata;
 export default tokenbook.Page;
 ```
 
-Стили подключаются автоматически. При необходимости вынесите `createTokenbook()` в общий модуль и используйте `tokenbook.NotFound` в `not-found.tsx`, а `tokenbook.contextRoute('llms.txt')` — в обработчике `GET` файла `llms.txt/route.ts`. Передайте `contextUrl: '/docs'`, чтобы на странице «Контекст для ИИ» появились ссылки на подключённые файлы.
+Стили подключаются автоматически. Для встроенной страницы 404 используйте `tokenbook.NotFound` в `not-found.tsx`. Чтобы отдавать `llms.txt`, используйте `tokenbook.contextRoute('llms.txt')` как обработчик `GET` в `llms.txt/route.ts`. Укажите публичный адрес маршрутов контекста в `contextUrl`, например `/docs`, чтобы на странице «Контекст для ИИ» появились ссылки на файлы.
 
-Если у приложения есть `basePath`, передайте его в `createTokenbook`. Для рендера по запросу с `output: 'standalone'` включите конфиг, файлы токенов, правил и страниц в `outputFileTracingIncludes`.
+Для `output: 'export'` экспортируйте `dynamicParams = false` из `page.tsx`, а `dynamic = 'force-static'` — из файлов маршрутов контекста. Если у приложения есть `basePath`, передайте его в `createTokenbook`. Для рендера по запросу с `output: 'standalone'` включите конфиг, файлы токенов, правил и страниц в `outputFileTracingIncludes`.
+
+Чтобы загружать данные карточки при открытии, укажите `cardUrl: '/docs/cards'` в общем экземпляре Tokenbook и добавьте маршрут из примера. Если в Next.js задан `basePath`, добавьте его в начало `cardUrl` и `contextUrl`. Команда `tokenbook build` подключает маршрут карточек автоматически.
+
+```ts
+// app/docs/cards/[locale]/[file]/route.ts
+import { tokenbook } from '../../../tokenbook';
+
+export const dynamic = 'force-static';
+export const dynamicParams = false;
+export const GET = tokenbook.cardRoute.GET;
+export const generateStaticParams = tokenbook.cardRoute.generateStaticParams;
+```
 
 ## Пример
 
@@ -179,7 +202,7 @@ npm run example
 
 `npm run example` собирает сайт pbstyles в `tokenbook-static/`. `npm run init:try` запускает мастер во временной папке.
 
-Для браузерных тестов после сборки установите Chromium и запустите проверку поиска и карточки токена.
+Для проверки поиска, карточек токенов и предупреждения об обновлении копий после сборки установите Chromium и запустите браузерные тесты.
 
 ```bash
 npx playwright install --only-shell chromium

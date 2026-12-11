@@ -26,6 +26,32 @@ const diff = (name: string | undefined, date: string) => ({
 const tokens = { 'tokens/a.json': { space: { $type: 'dimension', 1: { $value: px(4) } } } };
 
 describe('changelog', () => {
+  it('keeps stable anchors when repeated names collide across batches', async () => {
+    const config = await resolvedConfig({
+      ...tokens,
+      ...Object.fromEntries(
+        Array.from({ length: 30 }, (_, index) => [
+          `tokenbook-changes/00-${index}.json`,
+          diff(`Earlier-${index}`, '2025-12-01'),
+        ])
+      ),
+      'tokenbook-changes/01.json': diff('Release', '2026-01-01'),
+      'tokenbook-changes/02.json': diff('Release-2', '2026-01-02'),
+      'tokenbook-changes/03.json': diff('Release', '2026-01-03'),
+      'tokenbook-changes/04.json': diff('Release-3', '2026-01-04'),
+      'tokenbook-changes/05.json': diff('Release', '2026-01-05'),
+    });
+    const ids = (await loadChangelog(config)).map(({ id }) => id);
+    assert.equal(new Set(ids).size, 35);
+    assert.deepEqual(ids.slice(0, 5), [
+      'release-4',
+      'release-3-2',
+      'release-3',
+      'release-2',
+      'release',
+    ]);
+  });
+
   it('records a dependent value change even when CSS rounding leaves the display identical', async () => {
     const config = await resolvedConfig({
       'tokens/a.json': {

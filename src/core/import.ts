@@ -1,21 +1,30 @@
 // Импорт токенов из Figma Variables и Tokens Studio: общий для CLI (`tokenbook import`) и страницы «Импорт» в `dev`.
 // Токен Figma, как и ключ ИИ, берётся только из переменной окружения и нигде не хранится; в файле — лишь ключ файла Figma.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { access, lstat, readFile } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { environment } from './env.ts';
 import { CHANGELOG_DIR } from './changelog.ts';
-import { writeAtomic, writeChangelog } from './edit.ts';
+import { changelogChange } from './edit.ts';
 import { diffModels } from './diff.ts';
 import { parse as parseYaml } from 'yaml';
 import { fromFigmaVariables } from './figma-variables.ts';
 import { fromCss } from './import-css.ts';
 import { formatJson } from './json-edit.ts';
-import { buildModel, isObject, loadConfig, type Json } from './load.ts';
+import { buildModel, isObject, loadConfig, tokenSourceFiles, type Json } from './load.ts';
+import {
+  projectTokenFiles,
+  commitProjectFiles,
+  planProjectChange,
+  snapshotProjectFile,
+  verifyProjectFile,
+  type ProjectFileSnapshot,
+} from './project-files.ts';
+import { recoverProject, withProjectLock } from './project-lock.ts';
 import { configFile } from './settings.ts';
 import { fromTokensStudio } from './tokens-studio.ts';
-import type { TokenbookConfig } from './types.ts';
+import type { ResolvedConfig, TokenbookConfig, TokenbookModel } from './types.ts';
 
 export const IMPORT_FORMATS = ['tokens-studio', 'figma-variables', 'css', 'yaml'] as const;
 export type ImportFormat = (typeof IMPORT_FORMATS)[number];
@@ -120,21 +129,152 @@ export const planFiles = (plan: ImportPlan, target: string) =>
     exists: existsSync(join(target, path)),
   }));
 
+interface ImportConfigFile extends ProjectFileSnapshot {
+  after?: string;
+}
+
+async function loadImportConfig(source: string | TokenbookConfig, cwd?: string) {
+  let snapshot: ImportConfigFile | undefined;
+  const config = await loadConfig(source, cwd, async (file) => {
+    snapshot = await snapshotProjectFile(file);
+    return snapshot.before;
+  });
+  return { config, snapshot };
+}
+
 /** Пишет файлы плана в `target`; существующие не трогает. */
-export async function writeImport(plan: ImportPlan, target: string) {
+export async function writeImport(
+  plan: ImportPlan,
+  target: string,
+  config?: string | ResolvedConfig
+) {
+  await recoverProject(resolve(target));
+  if (config && typeof config !== 'string') await recoverProject(config.rootDir);
+  const loadConfigForImport = async () =>
+    typeof config === 'string' ? loadImportConfig(config) : { config, snapshot: undefined };
+  const initial = await loadConfigForImport();
+  const project = initial.config?.rootDir;
+  // Даже независимая конвертация может стать источником проекта, пока идут записи.
+  // В доступном на запись проекте журнал всегда лежит рядом с конфигом.
+  const owner =
+    project &&
+    (await access(project, constants.W_OK).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (!['EACCES', 'EPERM', 'EROFS'].includes(error.code ?? '')) throw error;
+        return false;
+      }
+    ))
+      ? project
+      : resolve(target);
+  const { written, skipped } = await withProjectLock(owner, async () => {
+    const current = owner === project ? await loadConfigForImport() : initial;
+    return applyImport(plan, target, current.config, current.snapshot, {
+      outputLocked: owner !== project,
+    });
+  });
+  if (!isAbsolute(target)) {
+    const cwd = process.cwd();
+    return {
+      written: written.map((file) => relative(cwd, file)),
+      skipped: skipped.map((file) => relative(cwd, file)),
+    };
+  }
+  return { written, skipped };
+}
+
+async function applyImport(
+  plan: ImportPlan,
+  target: string,
+  config?: ResolvedConfig,
+  snapshot?: ImportConfigFile,
+  {
+    outputLocked = false,
+    before,
+  }: { outputLocked?: boolean; before?: TokenbookModel | Error | null } = {}
+): Promise<{ written: string[]; skipped: string[]; changelogError?: string }> {
   const written: string[] = [];
   const skipped: string[] = [];
+  const pending = new Map<string, string>();
   for (const [path, tree] of Object.entries(plan.outputs)) {
-    const file = join(target, path);
-    if (existsSync(file)) {
+    const file = resolve(target, path);
+    if (
+      await lstat(file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      })
+    ) {
       skipped.push(file);
       continue;
     }
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, `${JSON.stringify(tree, null, 2)}\n`);
-    written.push(file);
+    pending.set(file, `${JSON.stringify(tree, null, 2)}\n`);
   }
-  return { written, skipped };
+
+  let model: TokenbookModel | undefined;
+  let verify: ((published: boolean) => Promise<void>) | undefined;
+  const changes = [...pending].map(([file, after]) => ({ file, before: null, after }));
+  const connection =
+    snapshot?.after === undefined ? undefined : { ...snapshot, after: snapshot.after };
+  if (!changes.length && !connection) return { written, skipped };
+  if (config) {
+    const projected = await projectTokenFiles(changes);
+    const sources = await projected.sources(config);
+    if (
+      connection ||
+      (await Promise.all(sources.flat().map(projected.futureContents))).some(
+        (text) => text !== undefined
+      )
+    ) {
+      if (outputLocked)
+        throw new Error(
+          'The output matches a configured source. The project must be writable to import into it.'
+        );
+      model = await buildModel(config, {
+        preview: true,
+        skipChangelog: true,
+        resolveTokenFiles: projected.resolveTokenFiles,
+        readTokenFile: projected.readTokenFile,
+      });
+      verify = (published) => projected.verify(config, published);
+    }
+  }
+
+  const batch: Parameters<typeof commitProjectFiles>[0] = changes.map((change) => ({
+    ...change,
+    skipExisting: !connection && !model,
+  }));
+  if (connection) batch.push(connection);
+  if (config && model && before && !(before instanceof Error)) {
+    const journal = changelogChange(config.rootDir, diffModels(before, model));
+    if (journal) batch.push(journal);
+  }
+  const committed = await commitProjectFiles(batch, {
+    importOrigin: outputLocked ? config?.rootDir : undefined,
+    verifyBefore: async () => {
+      if (snapshot && (changes.length || connection))
+        await verifyImportConfig(snapshot, snapshot.before);
+      await verify?.(false);
+    },
+    verifyAfter: async () => {
+      await verify?.(true);
+      if (snapshot && (changes.length || connection))
+        await verifyImportConfig(snapshot, snapshot.after ?? snapshot.before);
+    },
+  });
+  written.push(...committed.written.filter((file) => pending.has(file)));
+  skipped.push(...committed.skipped);
+  return {
+    written,
+    skipped,
+    ...(model && before instanceof Error ? { changelogError: before.message } : {}),
+  };
+}
+
+async function verifyImportConfig(snapshot: ImportConfigFile, expected: string) {
+  try {
+    await verifyProjectFile(snapshot, expected);
+  } catch (error) {
+    throw new Error('The configuration changed during import. Try again.', { cause: error });
+  }
 }
 
 /**
@@ -165,7 +305,35 @@ export async function connectImport(
   cwd?: string
 ): Promise<{ source: boolean; themes: string[] }> {
   const file = configFile(source, cwd);
-  const raw = JSON.parse(await readFile(file, 'utf8')) as Json;
+  return withProjectLock(dirname(file), async () => {
+    const snapshot = await snapshotProjectFile(file);
+    const raw = JSON.parse(snapshot.before) as Json;
+    const added = connectImportConfig(raw, plan, out);
+    if (!added.source && added.themes.length === 0) return added;
+    const after = formatJson(raw, { expand: true }) + '\n';
+    const config = await loadConfig(file, cwd, async () => after);
+    const projected = await projectTokenFiles([]);
+    await buildModel(config, {
+      preview: true,
+      skipChangelog: true,
+      resolveTokenFiles: projected.resolveTokenFiles,
+      readTokenFile: projected.readTokenFile,
+    });
+    await commitProjectFiles([{ ...snapshot, after }], {
+      verifyBefore: async () => {
+        await verifyImportConfig(snapshot, snapshot.before);
+        await projected.verify(config, false);
+      },
+      verifyAfter: async () => {
+        await projected.verify(config, true);
+        await verifyImportConfig(snapshot, after);
+      },
+    });
+    return added;
+  });
+}
+
+function connectImportConfig(raw: Json, plan: ImportPlan, out: string) {
   const folder = out.trim().replace(/\/+$/, '') || 'tokens';
   const pattern = `${folder}/*.json`;
   const sources = Array.isArray(raw.source) ? (raw.source as string[]) : [];
@@ -181,12 +349,6 @@ export async function connectImport(
     added.themes.push(name);
   }
   if (added.themes.length > 0) raw.themes = themes;
-  if (!added.source && added.themes.length === 0) return added;
-  await buildModel(await loadConfig(raw as unknown as TokenbookConfig, dirname(file)), {
-    preview: true,
-    skipChangelog: true,
-  });
-  await writeAtomic(file, formatJson(raw, { expand: true }));
   return added;
 }
 
@@ -215,7 +377,10 @@ const figmaFile = (rootDir: string) => join(rootDir, '.tokenbook', 'figma.json')
 
 async function stored(rootDir: string): Promise<Stored> {
   try {
-    return JSON.parse(await readFile(figmaFile(rootDir), 'utf8')) as Stored;
+    const data: unknown = JSON.parse(await readFile(figmaFile(rootDir), 'utf8'));
+    return isObject(data) && typeof data.fileKey === 'string'
+      ? { fileKey: figmaFileKey(data.fileKey) }
+      : {};
   } catch {
     return {};
   }
@@ -250,16 +415,26 @@ export async function figmaStatus(
 
 /** Сохраняет файл Figma в `<папка конфига>/.tokenbook/figma.json` (рядом `.gitignore` с `*`). Токен сюда не пишется. */
 export async function saveFigma(rootDir: string, { fileKey }: { fileKey?: string }): Promise<void> {
-  const next: Stored = { ...(await stored(rootDir)) };
-  if (fileKey !== undefined) {
-    const key = figmaFileKey(fileKey);
+  const key = fileKey === undefined ? undefined : figmaFileKey(fileKey);
+  await withProjectLock(rootDir, async () => {
+    const file = figmaFile(rootDir);
+    const change = await planProjectChange(file, null);
+    let next: unknown = {};
+    if (change.before !== null) {
+      try {
+        next = typeof change.before === 'string' ? JSON.parse(change.before) : undefined;
+      } catch (error) {
+        throw new Error(`Invalid Figma settings: ${file}`, { cause: error });
+      }
+    }
+    if (!isObject(next)) throw new Error(`Invalid Figma settings: ${file}`);
     if (key) next.fileKey = key;
-    else delete next.fileKey;
-  }
-  const dir = dirname(figmaFile(rootDir));
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, '.gitignore'), '*\n');
-  await writeFile(figmaFile(rootDir), `${JSON.stringify(next, null, 2)}\n`);
+    else if (key === '') delete next.fileKey;
+    await commitProjectFiles([
+      { file: join(dirname(file), '.gitignore'), before: null, after: '*\n', skipExisting: true },
+      { ...change, after: `${JSON.stringify(next, null, 2)}\n` },
+    ]);
+  });
 }
 
 /** Переменные файла через REST API: `GET /v1/files/:key/variables/local`, нужен scope `file_variables:read`. */
@@ -310,7 +485,7 @@ export interface ImportResult {
   written?: string[];
   skipped?: string[];
   connected?: { source: boolean; themes: string[] };
-  /** Конфиг не изменён, хотя файлы записаны: сообщение об ошибке сборки. */
+  /** Ошибка подключения: импорт не сохранён. */
   connectError?: string;
   /** Файлы импорта сохранены, но запись журнала создать не удалось. */
   changelogError?: string;
@@ -322,8 +497,7 @@ export async function runImport(
   cwd?: string
 ): Promise<ImportResult> {
   if (!IMPORT_FORMATS.includes(request.format)) throw new Error('Unknown import format');
-  const config = await loadConfig(source, cwd);
-  const { rootDir } = config;
+  const { rootDir } = await loadConfig(source, cwd);
   const out = (request.out ?? '').trim() || 'tokens';
   const target = importTarget(rootDir, out);
 
@@ -373,26 +547,36 @@ export async function runImport(
   };
   if (!request.write) return result;
 
-  const modelOptions = { preview: true, skipChangelog: true };
-  const before = await buildModel(config, modelOptions).catch((error: Error) => error);
-  const { written, skipped } = await writeImport(plan, target);
-  result.written = written.map((file) => relative(rootDir, file));
-  result.skipped = skipped.map((file) => relative(rootDir, file));
-  if (request.connect) {
-    try {
-      result.connected = await connectImport(source, plan, out, cwd);
-    } catch (error) {
-      result.connectError = (error as Error).message;
+  return withProjectLock(rootDir, async () => {
+    const { config, snapshot } = await loadImportConfig(source, cwd);
+    result.files = planFiles(plan, target);
+    const modelOptions = { preview: true, skipChangelog: true };
+    const before = await tokenSourceFiles(config.source, config.rootDir)
+      .then((files) => (files.length > 0 ? buildModel(config, modelOptions) : null))
+      .catch((error: Error) => error);
+    let applied: Awaited<ReturnType<typeof applyImport>>;
+    if (request.connect) {
+      try {
+        if (!snapshot) throw new Error('The config is not a file: settings are read-only');
+        const raw = JSON.parse(snapshot.before) as Json;
+        const added = connectImportConfig(raw, plan, out);
+        const after =
+          added.source || added.themes.length > 0
+            ? `${formatJson(raw, { expand: true })}\n`
+            : undefined;
+        const next = await loadConfig(raw as unknown as TokenbookConfig, config.rootDir);
+        applied = await applyImport(plan, target, next, { ...snapshot, after }, { before });
+        result.connected = added;
+      } catch (error) {
+        return { ...result, written: [], skipped: [], connectError: (error as Error).message };
+      }
+    } else {
+      applied = await applyImport(plan, target, config, snapshot, { before });
     }
-  }
-  if (written.length > 0 || result.connected?.source || result.connected?.themes.length) {
-    try {
-      if (before instanceof Error) throw before;
-      const after = await buildModel(await loadConfig(source, cwd), modelOptions);
-      await writeChangelog(rootDir, diffModels(before, after));
-    } catch (error) {
-      result.changelogError = (error as Error).message;
-    }
-  }
-  return result;
+    const { written, skipped, changelogError } = applied;
+    result.written = written.map((file) => relative(rootDir, file));
+    result.skipped = skipped.map((file) => relative(rootDir, file));
+    if (changelogError !== undefined) result.changelogError = changelogError;
+    return result;
+  });
 }

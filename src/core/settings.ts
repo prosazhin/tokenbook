@@ -1,10 +1,16 @@
 // Настройки проекта — человеческая форма поверх tokenbook.config.json (страница «Настройки» в `dev`).
 // Форма знает основные ключи; остальные (source, rules, code, contrast, css…) остаются в файле как были.
 
-import { readFile } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { formatJson } from './json-edit.ts';
-import { writeAtomic } from './edit.ts';
+import {
+  commitProjectFiles,
+  projectTokenFiles,
+  snapshotProjectFile,
+  verifyProjectFile,
+} from './project-files.ts';
+import { withProjectLock } from './project-lock.ts';
 import {
   AUDIT_CHECKS,
   BASE_PATH,
@@ -33,6 +39,7 @@ import type {
   Locale,
   McpMode,
   PublishConfig,
+  ResolvedConfig,
   TokenbookConfig,
   VersionConfig,
 } from './types.ts';
@@ -98,7 +105,10 @@ export async function readSettings(
   source: string | TokenbookConfig,
   cwd?: string
 ): Promise<Settings> {
-  const config = await loadConfig(source, cwd);
+  return settingsFromConfig(await loadConfig(source, cwd));
+}
+
+function settingsFromConfig(config: ResolvedConfig): Settings {
   return {
     title: config.title ?? '',
     description: config.description ?? '',
@@ -330,33 +340,84 @@ function apply(
   set('publish', off.length > 0 ? Object.fromEntries(off.map(([key]) => [key, false])) : undefined);
 }
 
-/**
- * Сохраняет форму в конфиг. Сначала конфиг собирается в памяти и проверяется сборкой модели —
- * если сайт после правки не соберётся (нет файлов темы, битая ссылка), в файл ничего не пишется.
- */
+export class SettingsRevisionError extends Error {
+  constructor() {
+    super('Settings changed after you opened the editor. Reload the page and try again.');
+  }
+}
+
+/** Проверяет новую конфигурацию сборкой модели до записи на диск. */
 export async function writeSettings(
   source: string | TokenbookConfig,
   input: Settings,
   cwd?: string
-): Promise<void> {
+): Promise<void>;
+export async function writeSettings(
+  source: string | TokenbookConfig,
+  input: Settings,
+  cwd: string | undefined,
+  expected: Settings
+): Promise<Settings>;
+export async function writeSettings(
+  source: string | TokenbookConfig,
+  input: Settings,
+  cwd?: string,
+  expected?: Settings
+): Promise<void | Settings> {
   const file = configFile(source, cwd);
-  const raw = JSON.parse(await readFile(file, 'utf8')) as Json;
-  const config = await loadConfig(source, cwd);
-  const current = await buildModel(config, { preview: true });
-  const auto = await buildModel({ ...config, sections: undefined }, { preview: true });
+  const saved = await withProjectLock(dirname(file), () =>
+    saveSettings(file, (config) => {
+      if (expected !== undefined && !isDeepStrictEqual(settingsFromConfig(config), expected)) {
+        throw new SettingsRevisionError();
+      }
+      return input;
+    })
+  );
+  if (expected !== undefined) return saved;
+}
+
+async function saveSettings(
+  file: string,
+  input: (config: ResolvedConfig) => Settings
+): Promise<Settings> {
+  const snapshot = await snapshotProjectFile(file);
+  const raw = JSON.parse(snapshot.before) as Json;
+  const config = await loadConfig(file, undefined, async () => snapshot.before);
+  const settings = input(config);
+  const projected = await projectTokenFiles([]);
+  const options = {
+    preview: true,
+    resolveTokenFiles: projected.resolveTokenFiles,
+    readTokenFile: projected.readTokenFile,
+  };
+  const current = await buildModel(config, { ...options, skipChangelog: true });
+  const auto = await buildModel(
+    { ...config, sections: undefined },
+    { ...options, skipChangelog: true }
+  );
   apply(
     raw,
-    input,
+    settings,
     current.sections.map((section) => ({
       id: section.id,
       tokens: section.groups.map((group) => group.id),
     })),
     auto.sections.map((section) => section.id)
   );
-  await buildModel(await loadConfig(raw as unknown as TokenbookConfig, resolve(file, '..')), {
-    preview: true,
+  const after = formatJson(raw, { expand: true }) + '\n';
+  const next = await loadConfig(file, undefined, async () => after);
+  await buildModel(next, options);
+  await commitProjectFiles([{ ...snapshot, after }], {
+    verifyBefore: async () => {
+      await verifyProjectFile(snapshot);
+      await projected.verify(next, false);
+    },
+    verifyAfter: async () => {
+      await projected.verify(next, true);
+      await verifyProjectFile(snapshot, after);
+    },
   });
-  await writeAtomic(file, formatJson(raw, { expand: true }));
+  return settingsFromConfig(next);
 }
 
 /** Меняет часть настроек, остальные оставляет как есть: для полей на самих страницах (пути, режим MCP, папка копий). */
@@ -365,5 +426,8 @@ export async function patchSettings(
   patch: Partial<Settings>,
   cwd?: string
 ): Promise<void> {
-  await writeSettings(source, { ...(await readSettings(source, cwd)), ...patch }, cwd);
+  const file = configFile(source, cwd);
+  await withProjectLock(dirname(file), () =>
+    saveSettings(file, (config) => ({ ...settingsFromConfig(config), ...patch }))
+  );
 }

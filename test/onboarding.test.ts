@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { initFiles } from '../src/core/init.ts';
 import { loadTokenbook } from '../src/core/load.ts';
@@ -29,6 +31,263 @@ const initialized = async (extra: Record<string, unknown> = {}) => {
 };
 
 describe('onboarding', () => {
+  for (const action of ['connect', 'extract']) {
+    it(`keeps the working project when ${action} would remove a required starter token`, async () => {
+      const { dir, config } = await initialized({
+        'tokens/own.json': { color: { own: { $value: '{color.palette.white}' } } },
+        'src/app.css': '.a { padding: 8px; }',
+      });
+      const originalConfig = readFileSync(config, 'utf8');
+      const starter = join(dir, 'tokens/base.json');
+      const originalStarter = readFileSync(starter, 'utf8');
+      const before = await loadTokenbook(config);
+      await assert.rejects(
+        action === 'connect'
+          ? connectExistingTokens(config, ['tokens/*.json'])
+          : createExtractedTokens(config, ['src']),
+        /Unknown reference \{color\.palette\.white\}/
+      );
+      assert.equal(readFileSync(config, 'utf8'), originalConfig);
+      assert.equal(readFileSync(starter, 'utf8'), originalStarter);
+      assert.equal(existsSync(join(dir, 'tokens/extracted.json')), false);
+      assert.deepEqual(await loadTokenbook(config), before);
+    });
+  }
+
+  it('restores every changed file when publishing the onboarding config fails', async (t) => {
+    const { dir, config } = await initialized({
+      'tokenbook.config.json': { source: ['tokens/base.json'], locale: 'en' },
+      'src/app.css': '.a { padding: 8px; }',
+    });
+    const before = await loadTokenbook(config);
+    const starter = join(dir, 'tokens/base.json');
+    const starterInfo = await fs.stat(starter);
+    const marker = await readOnboarding(dir);
+    const configTarget = await fs.realpath(config);
+    const link = fs.link;
+    const failure = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+      if (args[1] === configTarget && String(args[0]).endsWith('.tmp'))
+        throw new Error('test config publication failure');
+      return link(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        createExtractedTokens(config, ['src']),
+        /test config publication failure/
+      );
+    } finally {
+      failure.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(await loadTokenbook(config), before);
+    assert.deepEqual(await readOnboarding(dir), marker);
+    const restored = await fs.stat(starter);
+    assert.equal(restored.mode, starterInfo.mode);
+    assert.ok(Math.abs(restored.mtimeMs - starterInfo.mtimeMs) < 1);
+    assert.equal(existsSync(join(dir, 'tokens/extracted.json')), false);
+    assert.ok((await fs.readdir(join(dir, 'tokens'))).every((file) => !file.startsWith('.')));
+  });
+
+  it('keeps the original file available when the filesystem also prevents rollback', async (t) => {
+    const { dir, config } = await initialized({
+      'tokenbook.config.json': { source: ['tokens/base.json'], locale: 'en' },
+      'src/app.css': '.a { padding: 8px; }',
+    });
+    const starter = join(dir, 'tokens/base.json');
+    const original = readFileSync(starter, 'utf8');
+    const starterTarget = await fs.realpath(starter);
+    const configTarget = await fs.realpath(config);
+    const { link } = fs;
+    const publication = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+      if (args[1] === configTarget && String(args[0]).endsWith('.tmp'))
+        throw new Error('test config publication failure');
+      return link(...args);
+    });
+    let backup: string | undefined;
+    const publish = fs.link;
+    const rollback = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+      if (args[1] === starterTarget && String(args[0]).endsWith('.tokenbook.restore')) {
+        backup = String(args[0]).replace(/\.restore$/, '.bak');
+        throw new Error('test rollback failure');
+      }
+      return publish(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(createExtractedTokens(config, ['src']), (error: Error) => {
+        assert.ok(backup && error.message.includes(backup));
+        return true;
+      });
+    } finally {
+      publication.mock.restore();
+      rollback.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.ok(backup);
+    assert.equal(readFileSync(backup, 'utf8'), original);
+  });
+
+  for (const rollbackBlocked of [false, true]) {
+    it(`uses the original directory after a token symlink is retargeted (rollback blocked: ${rollbackBlocked})`, async (t) => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['tokens/base.json'], locale: 'en' },
+        'old-dir/base.json': { old: { $type: 'number', $value: 1 } },
+        'new-dir/base.json': { newer: { $type: 'number', $value: 2 } },
+        'src/app.css': '.a { padding: 8px; }',
+      });
+      const config = join(dir, 'tokenbook.config.json');
+      const configTarget = await fs.realpath(config);
+      const tokens = join(dir, 'tokens');
+      const previous = join(dir, 'old-dir');
+      const next = join(dir, 'new-dir');
+      const original = readFileSync(join(previous, 'base.json'), 'utf8');
+      const newer = readFileSync(join(next, 'base.json'), 'utf8');
+      await fs.symlink(previous, tokens, 'junction');
+      await startOnboarding(dir, ['tokens/base.json']);
+      const previousDirectory = await fs.realpath(previous);
+      const { rename, link } = fs;
+      let backup: string | undefined;
+      const restoration = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+        if (
+          rollbackBlocked &&
+          args[1] === join(previousDirectory, 'base.json') &&
+          String(args[0]).endsWith('.tokenbook.restore')
+        ) {
+          backup = String(args[0]).replace(/\.restore$/, '.bak');
+          throw new Error('test rollback failure');
+        }
+        return link(...args);
+      });
+      const restore = fs.link;
+      const publication = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+        if (args[1] === configTarget && String(args[0]).endsWith('.tmp')) {
+          assert.deepEqual(
+            await fs
+              .readdir(previous)
+              .then((files) => files.filter((file) => !file.startsWith('.'))),
+            ['extracted.json']
+          );
+          await rename(tokens, join(dir, 'former-link'));
+          await fs.symlink(next, tokens, 'junction');
+          throw new Error('test config publication failure');
+        }
+        return restore(...args);
+      });
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(createExtractedTokens(config, ['src']), (error: Error) => {
+          if (rollbackBlocked) {
+            assert.ok(backup && error.message.includes(backup));
+            assert.ok(backup.startsWith(join(previousDirectory, '.')));
+            assert.equal(readFileSync(backup, 'utf8'), original);
+          } else {
+            assert.equal(error.message, 'test config publication failure');
+          }
+          return true;
+        });
+      } finally {
+        publication.mock.restore();
+        restoration.mock.restore();
+        syncBuiltinESMExports();
+      }
+      assert.equal(await fs.realpath(tokens), await fs.realpath(next));
+      if (!rollbackBlocked)
+        assert.equal(readFileSync(join(previous, 'base.json'), 'utf8'), original);
+      assert.equal(readFileSync(join(next, 'base.json'), 'utf8'), newer);
+      const filesBeforeRetry = await fs.readdir(previous);
+      if (rollbackBlocked) {
+        assert.ok(filesBeforeRetry.includes(basename(backup!)));
+        assert.ok(
+          filesBeforeRetry.every((name) => /\.tokenbook\.(bak|restore|displaced|prior)$/.test(name))
+        );
+      } else {
+        assert.deepEqual(filesBeforeRetry, ['base.json']);
+      }
+      assert.deepEqual(await fs.readdir(next), ['base.json']);
+      assert.equal((await loadTokenbook(config)).count, 1);
+      assert.deepEqual(await fs.readdir(previous), ['base.json']);
+      assert.equal(readFileSync(join(previous, 'base.json'), 'utf8'), original);
+      assert.deepEqual(
+        (await fs.readdir(join(dir, '.tokenbook'))).filter((file) => file !== 'write-revision'),
+        ['onboarding.json']
+      );
+    });
+  }
+
+  it('rolls back extraction when the token folder changes after the new file is published', async (t) => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['working.json'] },
+      'working.json': { current: { $type: 'number', $value: 1 } },
+      'old-dir/base.json': { starter: { $type: 'number', $value: 2 } },
+      'src/app.css': '.a { padding: 8px; }',
+    });
+    const config = join(dir, 'tokenbook.config.json');
+    const originalConfig = await fs.readFile(config);
+    const tokens = join(dir, 'tokens');
+    const previous = await fs.realpath(join(dir, 'old-dir'));
+    const next = join(dir, 'new-dir');
+    await fs.mkdir(next);
+    await fs.symlink(previous, tokens, 'junction');
+    await startOnboarding(dir, ['tokens/base.json']);
+    const originalMarker = await readOnboarding(dir);
+    const originalToken = await fs.readFile(join(previous, 'base.json'));
+    const { link, unlink, symlink } = fs;
+    const mock = t.mock.method(fs, 'link', async (...args: Parameters<typeof link>) => {
+      await link(...args);
+      if (args[1] === join(previous, 'extracted.json')) {
+        await unlink(tokens);
+        await symlink(next, tokens, 'junction');
+      }
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(createExtractedTokens(config, ['src']), /changed while saving/);
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(await fs.readFile(config), originalConfig);
+    assert.deepEqual(await readOnboarding(dir), originalMarker);
+    assert.deepEqual(await fs.readFile(join(previous, 'base.json')), originalToken);
+    assert.deepEqual(await fs.readdir(previous), ['base.json']);
+    assert.deepEqual(await fs.readdir(next), []);
+    assert.equal((await loadTokenbook(config)).count, 1);
+  });
+
+  it('regenerates a broken starter link and preserves an unowned link', async () => {
+    const { dir, config } = await initialized();
+    const options = { color: '#2563eb', dark: true, locale: 'en' } as const;
+    const dark = join(dir, 'tokens/themes/dark.json');
+    await fs.mkdir(join(dir, 'tokens/themes'), { recursive: true });
+    await fs.symlink('missing.json', dark);
+    await assert.rejects(createStarterTokens(config, options), /is not a starter file/);
+    assert.equal(await fs.readlink(dark), 'missing.json');
+    await startOnboarding(dir, [...(await readOnboarding(dir)).created, 'tokens/themes/dark.json']);
+    await createStarterTokens(config, options);
+    assert.ok((await fs.lstat(dark)).isFile());
+    await assert.rejects(fs.lstat(join(dir, 'tokens/themes/missing.json')), { code: 'ENOENT' });
+    assert.deepEqual((await loadTokenbook(config)).modes, ['light', 'dark']);
+  });
+
+  it('preserves a symlink that replaced a starter file when dark mode is disabled', async () => {
+    const { dir, config } = await initialized();
+    const options = { color: '#2563eb', locale: 'en' } as const;
+    await createStarterTokens(config, { ...options, dark: true });
+    const dark = join(dir, 'tokens/themes/dark.json');
+    await fs.unlink(dark);
+    await fs.symlink('missing.json', dark);
+    await createStarterTokens(config, { ...options, dark: false });
+    assert.equal(await fs.readlink(dark), 'missing.json');
+    await assert.rejects(
+      createStarterTokens(config, { ...options, dark: true }),
+      /is not a starter file/
+    );
+    await fs.unlink(dark);
+    await createStarterTokens(config, { ...options, dark: true });
+    assert.deepEqual((await loadTokenbook(config)).modes, ['light', 'dark']);
+  });
+
   it('keeps a mark until the setup is finished', async () => {
     const { dir } = await initialized();
     assert.equal((await readOnboarding(dir)).pending, true);
@@ -70,6 +329,57 @@ describe('onboarding', () => {
       /inside the project/
     );
     await assert.rejects(connectExistingTokens(config, ['nothing/*.json']), /No token files match/);
+  });
+
+  it('counts only the remaining tokens when the new glob also matches the starter files', async () => {
+    const { dir, config } = await initialized({
+      'tokens/own.json': { custom: { $type: 'number', $value: 1 } },
+    });
+    assert.deepEqual(await connectExistingTokens(config, ['tokens/*.json']), { tokens: 1 });
+    assert.equal(existsSync(join(dir, 'tokens/base.json')), false);
+    assert.equal((await loadTokenbook(config)).count, 1);
+  });
+
+  it('preserves starter tokens edited after setup began', async () => {
+    const { dir, config } = await initialized({
+      'design/tokens.json': { own: { $type: 'number', $value: 1 } },
+    });
+    const base = join(dir, 'tokens/base.json');
+    const edited = '{"custom":{"$type":"number","$value":2}}\n';
+    await fs.writeFile(base, edited);
+    await assert.rejects(
+      createStarterTokens(config, { color: '#2563eb', dark: false, locale: 'en' }),
+      /is not an unchanged starter file/
+    );
+    assert.ok((await detectTokenFiles(dir)).some(({ pattern }) => pattern === 'tokens/*.json'));
+    assert.deepEqual(await connectExistingTokens(config, ['design/*.json']), { tokens: 1 });
+    assert.equal(await fs.readFile(base, 'utf8'), edited);
+  });
+
+  it('preserves unverified files listed in a legacy setup marker', async () => {
+    const { dir, config } = await initialized({
+      'design/tokens.json': { own: { $type: 'number', $value: 1 } },
+    });
+    const base = join(dir, 'tokens/base.json');
+    const before = await fs.readFile(base);
+    await fs.writeFile(join(dir, '.tokenbook/onboarding.json'), '{"created":["tokens/base.json"]}');
+    await connectExistingTokens(config, ['design/*.json']);
+    assert.deepEqual(await fs.readFile(base), before);
+  });
+
+  it('refuses to overwrite a manually created extraction file', async () => {
+    const { dir, config } = await initialized({
+      'src/app.css': '.a { padding: 8px; }',
+      'tokens/extracted.json': { manual: { $type: 'number', $value: 1 } },
+    });
+    const before = await fs.readFile(config);
+    await assert.rejects(createExtractedTokens(config, ['src']), /extracted.json already exists/);
+    assert.deepEqual(await fs.readFile(config), before);
+    assert.ok(existsSync(join(dir, 'tokens/base.json')));
+    assert.equal(
+      JSON.parse(await fs.readFile(join(dir, 'tokens/extracted.json'), 'utf8')).manual.$value,
+      1
+    );
   });
 
   it('rebuilds the starter set from another color and with a dark theme', async () => {

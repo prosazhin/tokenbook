@@ -91,6 +91,8 @@ Find all tokens at `/tokens/`. Use `/tokens/?token=color.text.primary` to link d
 
 In `tokenbook dev`, open the Tokens page to add a token. Enter its path, type, file, and value. Open the token editor to change or delete it. Deleting a token removes its definitions from base and theme files. If other tokens reference it, update those references first. Edit inherited values in the source group.
 
+If a token, rule, or settings changed while you were editing, Tokenbook rejects the stale save. Copy your unsaved edits, reopen the editor or reload Settings, and apply them to the current version.
+
 To add a page, put a Markdown file in `pages/`. Keep shared rules in `rules/index.md` and token rules in `rules/<token-id>.md`. A reference such as `{color.text.primary}` opens the token card from Markdown. See the [pbstyles pages](examples/pbstyles/pages) for examples.
 
 Open Settings and Help in `tokenbook dev` to change options and see examples. For all configuration fields, see [`TokenbookConfig`](src/core/types.ts).
@@ -108,7 +110,7 @@ Open Settings and Help in `tokenbook dev` to change options and see examples. Fo
 | `diff --git HEAD`                     | Shows token changes. Add `--record` to write them to the changelog                                                           |
 | `build`                               | Builds a static site                                                                                                         |
 | `start --port 8080`                   | Serves the built site and MCP with Node.js                                                                                   |
-| `context --out public/tokens`         | Writes AI context files                                                                                                      |
+| `context --out docs-context`          | Writes AI context files to a separate directory                                                                              |
 | `mcp --port 3100`                     | Runs an MCP server for testing on localhost                                                                                  |
 
 Run commands as `npx tokenbook <command>`. Use `npx tokenbook --help` to see all flags. Set a custom configuration path with `--config path/to/file.json`.
@@ -117,13 +119,17 @@ Run commands as `npx tokenbook <command>`. Use `npx tokenbook --help` to see all
 
 Upload `tokenbook-static/` to a static host. If the site lives at a path such as `/docs/`, set `basePath: "/docs"` in the configuration or pass `--base-path /docs` when building.
 
+Use a dedicated build directory. Set `output` in the configuration or pass `--out` to `tokenbook build`. If you use `--out` for the build, pass the same path to `tokenbook start`. The first build needs a new or empty directory. Subsequent builds preserve files you add, such as `CNAME`. If a generated file would replace a manually added file, the build stops and keeps the previous site.
+
 For a new project on GitHub Pages, run `npx tokenbook init --github`. This creates `.github/workflows/tokenbook.yml` and sets `basePath` to the directory name. If the repository name differs, update `basePath`. In GitHub, choose **Settings → Pages → Source → GitHub Actions**. The workflow checks tokens and builds the site with `--no-mcp`. It pins the version of Tokenbook used to run `init`.
 
 To restrict access, use your host's access settings. Use `publish` and `sections[].hidden` to choose what goes into the public build.
 
 ## AI context
 
-By default, the static build includes `llms.txt`, `llms-full.txt`, `tokens.md`, `tokens.json`, and `DESIGN.md`. Find their links on the AI Context page or save copies with `npx tokenbook context`.
+By default, the static build includes `llms.txt`, `llms-full.txt`, `tokens.md`, `tokens.json`, and `DESIGN.md`. Find their links on the AI Context page. To export copies separately from the site, run `npx tokenbook context --out docs-context`.
+
+In `tokenbook dev`, set `context.dir` to a subdirectory such as `docs-context` and enable `context.sync` to update the copies after saving tokens, rules, or settings. If the copies cannot be updated, the editor warns you and keeps your saved changes. Fix the output path or permissions, then use **Update copies** on the AI Context page.
 
 To let an agent look up tokens, run the site on a Node.js host.
 
@@ -136,25 +142,42 @@ Connect `https://your-domain/mcp` in a client that supports MCP over HTTP. Find 
 
 ## Next.js App Router
 
-Mount the documentation in an existing app.
+Mount the documentation in an existing app. Share the Tokenbook instance between the page and any route handlers you add.
 
 ```tsx
-// app/docs/[[...slug]]/page.tsx
+// app/docs/tokenbook.ts
 import { createTokenbook } from 'tokenbook/next';
 
-const tokenbook = createTokenbook({
+export const tokenbook = createTokenbook({
   config: 'tokenbook.config.json',
   route: '/docs',
 });
+```
+
+```tsx
+// app/docs/[[...slug]]/page.tsx
+import { tokenbook } from '../tokenbook';
 
 export const generateStaticParams = tokenbook.generateStaticParams;
 export const generateMetadata = tokenbook.generateMetadata;
 export default tokenbook.Page;
 ```
 
-Styles load automatically. To use the built-in 404 or serve context files, move `createTokenbook()` to a shared module. Use `tokenbook.NotFound` in `not-found.tsx` and `tokenbook.contextRoute('llms.txt')` as the `GET` handler in `llms.txt/route.ts`. Pass `contextUrl: '/docs'` to show links to the files on the AI Context page.
+Styles load automatically. To add the built-in 404 or serve context files, use `tokenbook.NotFound` in `not-found.tsx` and `tokenbook.contextRoute('llms.txt')` as the `GET` handler in `llms.txt/route.ts`. Set `contextUrl` to the public URL of your context routes, such as `/docs`, to show links on the AI Context page.
 
-If your app has a `basePath`, pass it to `createTokenbook`. For on-demand rendering with `output: 'standalone'`, add the configuration, tokens, rules, and pages to `outputFileTracingIncludes`.
+For `output: 'export'`, export `dynamicParams = false` from `page.tsx` and `dynamic = 'force-static'` from context route files. If your app has a `basePath`, pass it to `createTokenbook`. For on-demand rendering with `output: 'standalone'`, add the configuration, tokens, rules, and pages to `outputFileTracingIncludes`.
+
+To load token details when a card opens, set `cardUrl: '/docs/cards'` in the shared instance and add the route below. If you use a Next.js `basePath`, include it at the start of `cardUrl` and `contextUrl`. The CLI configures the card route automatically for `tokenbook build`.
+
+```ts
+// app/docs/cards/[locale]/[file]/route.ts
+import { tokenbook } from '../../../tokenbook';
+
+export const dynamic = 'force-static';
+export const dynamicParams = false;
+export const GET = tokenbook.cardRoute.GET;
+export const generateStaticParams = tokenbook.cardRoute.generateStaticParams;
+```
 
 ## Example
 
@@ -179,7 +202,7 @@ npm run example
 
 `npm run example` builds the pbstyles site into `tokenbook-static/`. `npm run init:try` runs the setup wizard in a temporary directory.
 
-To test search and the token card in a browser, build the package, install Chromium, and run the browser tests.
+To test search, token cards, and the context sync warning in a browser, build the package, install Chromium, and run the browser tests.
 
 ```bash
 npx playwright install --only-shell chromium

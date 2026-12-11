@@ -90,6 +90,26 @@ describe('scanUsage', () => {
     assert.equal(report.files, 1);
     assert.equal(report.used.length, 1);
   });
+
+  it('counts each file once and keeps findings attached to their source across batches', async () => {
+    const files = Array.from({ length: 65 }, (_, index) => `src/file-${index}.css`);
+    const cwd = await fixture(
+      Object.fromEntries(
+        files.map((file, index) => [
+          file,
+          `${'\n'.repeat(index)}.a { margin: 4px; padding: var(--space-old); }`,
+        ])
+      )
+    );
+    const report = await scanUsage(await model(), { cwd, paths: ['src', files[0]] });
+    assert.equal(report.files, files.length);
+    assert.deepEqual(report.used, [{ id: 'space.old', uses: files.length, files: files.length }]);
+    assert.deepEqual(report.deprecated, [{ id: 'space.old', files: files.length }]);
+    assert.deepEqual(
+      report.hardcoded.toSorted((a, b) => a.line - b.line),
+      files.map((file, index) => ({ file, line: index + 1, value: '4px', token: 'space.4' }))
+    );
+  });
 });
 
 describe('usage in the audit', () => {

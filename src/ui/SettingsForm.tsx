@@ -21,7 +21,7 @@ import type { Locale, PublishConfig } from '../core/types.ts';
 import { languageName } from '../i18n-custom.ts';
 import { BUILT_IN_LOCALES, BUNDLED_LOCALES } from '../i18n-locales.ts';
 import { getEditMessages } from '../i18n-edit.ts';
-import { editRequest } from './edit-request.ts';
+import { editRequest, EditRequestError } from './edit-request.ts';
 import { useEdit } from './EditContext.tsx';
 import { useClientText } from './ClientText.tsx';
 import FileDrop from './FileDrop.tsx';
@@ -92,6 +92,7 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
   const { audit } = useClientText();
   const router = useRouter();
   const [form, setForm] = useState(settings);
+  const [original, setOriginal] = useState(settings);
   const [message, setMessage] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
   const [fileKey, setFileKey] = useState(figma.fileKey);
@@ -106,7 +107,7 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
   const t = getEditMessages(edit).settingsPage;
   const importText = getEditMessages(edit).importPage;
   const tabs = getEditMessages(edit).settingsTabs;
-  const formDirty = JSON.stringify(form) !== JSON.stringify(settings);
+  const formDirty = JSON.stringify(form) !== JSON.stringify(original);
   const figmaDirty = fileKey !== figma.fileKey;
   const dirty = formDirty || figmaDirty;
 
@@ -130,7 +131,15 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
     }
     setBusy(true);
     try {
-      if (formDirty) await editRequest(edit.endpoint, { action: 'settings', settings: form });
+      if (formDirty) {
+        const saved = await editRequest<{ settings: Settings }>(edit.endpoint, {
+          action: 'settings',
+          settings: form,
+          expected: original,
+        });
+        setOriginal(saved.settings);
+        setForm((current) => (current === form ? saved.settings : current));
+      }
       if (figmaDirty) {
         await editRequest(edit.endpoint, {
           action: 'figma',
@@ -140,7 +149,13 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
       setMessage({ text: t.saved });
       router.refresh();
     } catch (error) {
-      setMessage({ text: (error as Error).message, error: true });
+      setMessage({
+        text:
+          error instanceof EditRequestError && error.status === 409
+            ? t.conflict
+            : (error as Error).message,
+        error: true,
+      });
     } finally {
       setBusy(false);
     }
@@ -840,6 +855,7 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
             theme='border'
             onClick={() => {
               setForm(settings);
+              setOriginal(settings);
               setFileKey(figma.fileKey);
               setMessage(null);
             }}
