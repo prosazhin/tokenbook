@@ -30,7 +30,9 @@ import {
   type SiteBlock,
   type CardBlock,
 } from './features.ts';
-import { buildModel, loadConfig, type Json } from './load.ts';
+import type { Json } from './json.ts';
+import { buildModel } from './load.ts';
+import { loadConfig } from './token-sources.ts';
 import { checkLocaleCode, defaultLocales, knownLocales } from './translations.ts';
 import type {
   BrandConfig,

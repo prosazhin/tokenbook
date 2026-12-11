@@ -1,7 +1,7 @@
 // Точечная правка JSON-текста: меняется только нужное место, остальной файл остаётся как был
 // (отступы, переносы, порядок ключей) — в git видна одна строка, а не переформатированный файл.
 
-import { isObject } from './load.ts';
+import { isObject } from './json.ts';
 import { isLegacyToken } from './normalize.ts';
 
 interface Range {

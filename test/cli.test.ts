@@ -119,6 +119,31 @@ describe('cli', () => {
     assert.ok(json.nonText.items.length > 0);
   });
 
+  it('audits usage relative to the config folder and respects the usage toggle', async () => {
+    const config = { source: ['tokens.json'], usage: ['src'] };
+    const dir = await fixture({
+      'project/tokenbook.config.json': config,
+      'project/tokens.json': { space: { $type: 'dimension', gap: { $value: px(4) } } },
+      'project/src/app.css': 'main { gap: var(--space-gap); padding: 4px; }',
+      'project/other/ignored.css': 'main { gap: 4px; }',
+    });
+    const path = join(dir, 'project/tokenbook.config.json');
+    const result = cli('audit', '--config', path, '--json');
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const { usage } = JSON.parse(result.stdout);
+    assert.equal(usage.level, 'info');
+    assert.equal(usage.report.files, 1);
+    assert.deepEqual(usage.report.used, [{ id: 'space.gap', uses: 1, files: 1 }]);
+    assert.deepEqual(usage.report.hardcoded, [
+      { file: join('src', 'app.css'), line: 1, value: '4px', token: 'space.gap' },
+    ]);
+
+    writeFileSync(path, JSON.stringify({ ...config, audit: { usage: false } }));
+    const disabled = cli('audit', '--config', path, '--json');
+    assert.equal(disabled.status, 0, disabled.stderr || disabled.stdout);
+    assert.equal(JSON.parse(disabled.stdout).usage, null);
+  });
+
   it(
     'serves the static site and current MCP data below a base path',
     { timeout: 60_000 },
@@ -986,6 +1011,33 @@ require('node:module').syncBuiltinESMExports();
         refreshed.tokens.find(({ id }) => id === 'space.extra')?.values.default.css,
         '64px'
       );
+
+      await t.test('syncs context copies only when the import is saved', async () => {
+        const input = {
+          action: 'import',
+          format: 'css',
+          from: 'files',
+          files: [{ name: 'theme.css', text: ':root { --space-imported: 12px; }' }],
+          connect: true,
+        };
+        const beforeImport = readFileSync(contextCopy, 'utf8');
+        const preview = await request({ ...input, write: false }, allowed);
+        assert.equal(preview.status, 200);
+        const plan = await preview.json();
+        assert.equal(Object.hasOwn(plan, 'contextSyncWarning'), false);
+        assert.equal(readFileSync(contextCopy, 'utf8'), beforeImport);
+
+        const saved = await request({ ...input, write: true }, allowed);
+        assert.equal(saved.status, 200);
+        const imported = await saved.json();
+        assert.equal(imported.connected?.source, true);
+        assert.equal(imported.contextSyncWarning, null);
+        const synced = JSON.parse(readFileSync(contextCopy, 'utf8')) as ContextJson;
+        assert.equal(
+          synced.tokens.find(({ id }) => id === 'space.imported')?.values.default.css,
+          '12px'
+        );
+      });
     }
   );
 

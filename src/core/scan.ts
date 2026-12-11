@@ -6,7 +6,7 @@ import { relative, resolve } from 'node:path';
 import { glob } from 'tinyglobby';
 import { modelTokens } from './tree.ts';
 import { fieldVar, typographyFields } from './usage.ts';
-import type { TokenbookModel } from './types.ts';
+import type { ResolvedConfig, TokenbookModel } from './types.ts';
 
 const EXTENSIONS = 'css,scss,less,html,js,jsx,mjs,ts,tsx,vue,svelte,mdx';
 const IGNORE = [
@@ -40,6 +40,11 @@ export interface UsageReport {
 /** Что стоит перед `#…`, когда это якорь или id, а не цвет. */
 export const NOT_A_COLOR =
   /(?:\b(?:href|aria-[\w-]+)\s*[=:]\s*["'`{]*|\b(?:url|querySelector(?:All)?|closest|matches)\(\s*["'`]?)$/i;
+
+export async function scanConfiguredUsage(model: TokenbookModel, config: ResolvedConfig) {
+  if (!config.usage?.length || !model.audit.usage) return null;
+  return scanUsage(model, { cwd: config.rootDir, paths: config.usage });
+}
 
 export async function scanUsage(
   model: TokenbookModel,

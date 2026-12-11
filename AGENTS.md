@@ -11,23 +11,26 @@
 ## Точки входа
 
 - `src/index.ts` — публичный API `tokenbook`. `src/next/index.tsx` — `tokenbook/next` и `createTokenbook()`, который возвращает страницы, layout, метаданные и обработчики для файлов контекста, поиска, правки и MCP. Стили доступны как `tokenbook/css`.
-- `bin/tokenbook.mjs` — CLI. `dev` запускает Next.js из `.tokenbook/dev/` с правкой, настройками и помощью. `build` экспортирует статический сайт из временной папки `.tokenbook/build/run-*` в каталог из `output`, `--out` или `tokenbook-static/`. `start` отдаёт готовый сайт и HTTP MCP, если он включён.
+- `bin/tokenbook.mjs` — CLI. `dev` запускает Next.js из `.tokenbook/dev/` с правкой, настройками и помощью. `build` экспортирует статический сайт из временной папки `.tokenbook/build/run-*` в каталог из `output`, `--out` или `tokenbook-static/`. `start` отдаёт готовый сайт и HTTP MCP, если он включён. `bin/site-publication.mjs` заменяет результат сборки и восстанавливает сайт после прерванной публикации.
 - `tokenbook init` в терминале обычно открывает настройку на сайте. `--terminal` включает терминальный мастер из `bin/init-wizard.mjs`. `--wizard` тоже работает и позволяет подать ответы через stdin в тестах. `--yes` и запуск без TTY и без флага мастера используют стандартные ответы.
 - `src/core/init.ts` создаёт конфиг, стартовые токены, темы, стили и правило. `--github` добавляет workflow проекта для GitHub Pages с установкой текущей версии `tokenbook`. `src/core/onboarding.ts` и `src/ui/Onboarding.tsx` ведут настройку на сайте, подключение готовых токенов и извлечение значений из кода.
 
 ## Ядро
 
-- `src/core/load.ts`, `src/core/types.ts`, `src/core/features.ts` — конфиг, загрузка токенов, раскрытие ссылок, модель, режимы и флаги функций. `src/core/normalize.ts` нормализует значения.
+- `src/core/token-sources.ts` читает конфиг и файлы токенов, собирает базу и темы. `src/core/normalize.ts` нормализует значения. `src/core/token-document.ts` раскрывает наследование и ссылки DTCG. Загрузчик, проверка и редактор используют эту логику.
+- `src/core/load.ts` собирает модель сайта. Типы модели и флаги функций описаны в `src/core/types.ts` и `src/core/features.ts`.
 - `src/core/check.ts`, `src/core/audit.ts`, `src/core/contrast.ts`, `src/core/scan.ts` — проверка токенов, аудит, контраст и поиск использования в коде. `src/core/usage.ts` формирует примеры использования токенов в CSS.
 - `src/core/import.ts` планирует и подключает импорт. Преобразования CSS, Tokens Studio и Figma Variables лежат в `src/core/import-css.ts`, `src/core/tokens-studio.ts` и `src/core/figma-variables.ts`. `src/core/env.ts` читает окружение, `.env` и `.env.local` для `FIGMA_TOKEN`. Ключ файла Figma хранится в `.tokenbook/figma.json` рядом с конфигом.
 - `src/core/edit.ts`, `src/core/json-edit.ts`, `src/core/token-input.ts` — запись файлов проекта, точечная правка JSON с сохранением форматирования и преобразование значений для полей ввода. `src/core/settings.ts` читает и сохраняет настройки в `tokenbook.config.json`.
 - `src/core/brand.ts` читает `brand.name`, `brand.logo` и `brand.logoDark` из конфига. Относительные пути считаются от каталога конфига. Локальные изображения до 200 КиБ встраиваются в HTML. Название проекта используется по умолчанию. Фирменный знак Tokenbook в подвале рисует `src/ui/Logo.tsx`.
-- `src/core/css.ts` и `src/core/native.ts` генерируют файлы по `generate` для CSS, Tailwind, SCSS, Less, SwiftUI и Android. На диск их пишет `writeGenerated` в `src/core/edit.ts`.
+- `src/core/css.ts` и `src/core/native.ts` генерируют файлы по `generate` для CSS, Tailwind, SCSS, Less, SwiftUI и Android. `src/core/project-assets.ts` сохраняет стили, файлы контекста, логотипы и переводы.
 - `src/core/context.ts` формирует `llms.txt`, `llms-full.txt`, `tokens.md`, `tokens.json` и `DESIGN.md` с учётом настроек публикации и скрытых токенов. `src/core/design-md.ts` отвечает за формат `DESIGN.md`. `src/core/mcp.ts` обслуживает инструменты по HTTP. Значения `mcp` в конфиге — `off` и `public`.
-- `src/core/diff.ts`, `src/core/changelog.ts`, `src/core/history.ts` — сравнение наборов, записи из `tokenbook-changes/` и файлов конфига, история токенов. `tokenbook diff --record` записывает изменения после ручной правки. Сохранение токенов и импорт через сайт добавляют записи автоматически.
+- `src/core/diff.ts` сравнивает наборы, `src/core/changelog.ts` читает журнал, `src/core/changelog-write.ts` готовит записи для импорта и редактора, `src/core/history.ts` собирает историю токенов. `tokenbook diff --record` записывает изменения после ручной правки. Сохранение токенов и импорт через сайт добавляют записи автоматически.
 - `src/core/rules.ts`, `src/core/pages.ts`, `src/ui/markdown.ts` — привязка правил, пользовательские страницы и рендер Markdown. `src/core/search.ts` и `src/core/nearest.ts` — поиск и ближайшие значения, в том числе для MCP.
 
 ## Интерфейс
+
+- В `src/next/model.ts` находятся кэш модели и очередь запросов редактора. Обработчики файлов сайта и запросов редактора находятся в `src/next/read-routes.ts` и `src/next/edit-route.ts`.
 
 - `src/ui/TokensPage.tsx` показывает разделы на `/tokens`. Якорь раздела совпадает с его `id`. `AnchorMenu` подсвечивает текущий блок при прокрутке, `NavAnchors` ведёт к подразделам. `TokenTile` из `src/ui/views/shared.tsx` показывает образец, имя, значение и переменную, а `src/ui/views/` задаёт образцы по типу токена.
 - `TokenDialog` и `TokenCard` открывают карточку по `?token=<id>`. Соседние токены листаются кнопками и стрелками ← →. В dev `TokenEdit` открывается по `?edit=<id>`, а `TokenCreate` — по `?new-token=1`. Правка использует `EditContext` и обработчик `editRoute`.

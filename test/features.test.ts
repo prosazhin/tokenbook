@@ -7,7 +7,7 @@ import { contextFile, contextFiles, enabledContextFiles } from '../src/core/cont
 import { MCP_TOOLS } from '../src/core/features.ts';
 import { handleMcpMessage } from '../src/core/mcp.ts';
 import { existsSync } from 'node:fs';
-import { writeContext } from '../src/core/edit.ts';
+import { writeContext } from '../src/core/project-assets.ts';
 import { patchSettings, readSettings, writeSettings } from '../src/core/settings.ts';
 import { fixture, modelFrom, srgb } from './helpers.ts';
 

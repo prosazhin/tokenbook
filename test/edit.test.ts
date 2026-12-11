@@ -12,11 +12,8 @@ import {
   readRule,
   readToken,
   RuleRevisionError,
-  saveLogo,
   tokenCreateOptions,
   updateToken,
-  writeContext,
-  writeGenerated,
   writeRule,
 } from '../src/core/edit.ts';
 import {
@@ -27,7 +24,9 @@ import {
   setMember,
 } from '../src/core/json-edit.ts';
 import { generateFile } from '../src/core/css.ts';
-import { buildModel, loadConfig, loadTokenbook } from '../src/core/load.ts';
+import { buildModel, loadTokenbook } from '../src/core/load.ts';
+import { saveLogo, writeContext, writeGenerated } from '../src/core/project-assets.ts';
+import { loadConfig } from '../src/core/token-sources.ts';
 import {
   patchSettings,
   readSettings,

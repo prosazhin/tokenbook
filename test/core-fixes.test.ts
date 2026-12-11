@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { checkTokens } from '../src/core/check.ts';
-import { writeAtomic, writeContext } from '../src/core/edit.ts';
+import { writeAtomic } from '../src/core/edit.ts';
+import { writeContext } from '../src/core/project-assets.ts';
 import { formatStrokeStyle, strokeFields } from '../src/core/format.ts';
-import { loadConfig } from '../src/core/load.ts';
+import { loadConfig } from '../src/core/token-sources.ts';
 import { cli, fixture } from './helpers.ts';
 
 describe('core fixes', () => {

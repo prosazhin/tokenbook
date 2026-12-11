@@ -3,7 +3,8 @@
 // строка остаётся строкой, объект DTCG — объектом.
 
 import { DTCG_TYPES, validateValue } from './check.ts';
-import { ALIAS, isObject } from './load.ts';
+import { isObject } from './json.ts';
+import { ALIAS } from './token-document.ts';
 
 export interface ValueInput {
   text: string;

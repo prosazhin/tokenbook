@@ -7,10 +7,7 @@
 // 3. Имена с разделителем (`button-primary-hover`): ключ `nameSeparator` в конфиге делает из них вложенные группы.
 //    Ссылки `{button-primary-hover}` переписываются так же.
 
-type Json = Record<string, unknown>;
-
-const isObject = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+import { isObject, type Json } from './json.ts';
 
 export interface NormalizeOptions {
   /** Разделитель в плоских именах токенов: `-` превращает `a-b-c` в `a.b.c`. */

@@ -6,7 +6,8 @@ import { checkTokens } from '../src/core/check.ts';
 import { readChangelogFile } from '../src/core/changelog.ts';
 import { contrastRatio, wcag } from '../src/core/contrast.ts';
 import { formatColor } from '../src/core/format.ts';
-import { deepMerge, loadTokenbook } from '../src/core/load.ts';
+import { loadTokenbook } from '../src/core/load.ts';
+import { deepMerge } from '../src/core/token-document.ts';
 import { modelTokens } from '../src/core/tree.ts';
 import { cli, fixture, modelFrom, px, resolvedConfig } from './helpers.ts';
 

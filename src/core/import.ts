@@ -6,13 +6,15 @@ import { constants, existsSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { environment } from './env.ts';
 import { CHANGELOG_DIR } from './changelog.ts';
-import { changelogChange } from './edit.ts';
+import { changelogChange } from './changelog-write.ts';
 import { diffModels } from './diff.ts';
 import { parse as parseYaml } from 'yaml';
 import { fromFigmaVariables } from './figma-variables.ts';
 import { fromCss } from './import-css.ts';
 import { formatJson } from './json-edit.ts';
-import { buildModel, isObject, loadConfig, tokenSourceFiles, type Json } from './load.ts';
+import { isObject, type Json } from './json.ts';
+import { buildModel } from './load.ts';
+import { loadConfig, tokenSourceFiles } from './token-sources.ts';
 import {
   projectTokenFiles,
   commitProjectFiles,

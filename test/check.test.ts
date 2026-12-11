@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { checkTokens, formatCheckReport, validateValue } from '../src/core/check.ts';
-import { loadConfig } from '../src/core/load.ts';
+import { loadConfig } from '../src/core/token-sources.ts';
 import type { CheckReport } from '../src/core/check.ts';
 import { cli, fixture, px, resolvedConfig, srgb } from './helpers.ts';
 

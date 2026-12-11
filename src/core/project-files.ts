@@ -14,7 +14,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import type { FileSystemAdapter } from 'tinyglobby';
 import { changelogFiles } from './changelog.ts';
-import { tokenSourceFiles } from './load.ts';
+import { tokenSourceFiles } from './token-sources.ts';
 import { pageFiles } from './pages.ts';
 import { ruleFiles } from './rules.ts';
 import type { ResolvedConfig } from './types.ts';

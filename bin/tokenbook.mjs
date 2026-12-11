@@ -14,26 +14,19 @@
 //   tokenbook diff  (--git <ref> | --from <dir|config> [--to <dir|config>]) [--name v] [--json] [--out file | --record]
 
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
 import {
-  accessSync,
   closeSync,
   constants,
-  cpSync,
   existsSync,
   fstatSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
-  symlinkSync,
   watch,
   writeFileSync,
 } from 'node:fs';
@@ -43,6 +36,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { globSync } from 'tinyglobby';
+import { canPublishSite, publishSite, recoverSite } from './site-publication.mjs';
 
 const HELP = `tokenbook — сайт-документация из дизайн-токенов (DTCG)
 
@@ -210,7 +204,6 @@ if (needsConfig) {
 }
 const workRoot = join(cwd, '.tokenbook', command);
 const basePath = (args['base-path'] ?? config.basePath ?? '').replace(/\/+$/, '');
-const CONTEXT_FILES = ['llms.txt', 'llms-full.txt', 'tokens.md', 'tokens.json', 'DESIGN.md'];
 const outDir = resolve(args.out ? cwd : configDir, args.out ?? config.output ?? 'tokenbook-static');
 
 /** Путь для сообщений: относительный внутри cwd, иначе абсолютный. */
@@ -260,16 +253,12 @@ if (command === 'check') {
 
 if (command === 'audit') {
   const core = await loadCore();
-  const model = await core
-    .loadTokenbook(configPath)
-    .catch((error) => fail(error.message.replace(/^\[tokenbook\] /, '')));
-  const config = await core.loadConfig(configPath);
-  const usage =
-    config.usage?.length && model.audit.usage
-      ? await core
-          .scanUsage(model, { cwd: config.rootDir, paths: config.usage })
-          .catch((error) => fail(error.message))
-      : null;
+  const { loadProjectModel } = await import('../dist/core/load.js');
+  const { config, model } = await loadProjectModel(configPath).catch((error) =>
+    fail(error.message.replace(/^\[tokenbook\] /, ''))
+  );
+  const { scanConfiguredUsage } = await import('../dist/core/scan.js');
+  const usage = await scanConfiguredUsage(model, config).catch((error) => fail(error.message));
   const audit = core.auditTokens(model, usage);
   const failing = core.auditFails(model, audit);
   console.log(
@@ -530,160 +519,8 @@ if (command === 'mcp') {
   await serve({ host: '127.0.0.1', port: Number(args.port) || 3000, mcp: true });
 }
 
-function sitePublication(out) {
-  const parent = dirname(out);
-  const hash = createHash('sha256').update(basename(out)).digest('hex').slice(0, 20);
-  const staging = join(parent, `.tokenbook-publish-${hash}`);
-  return {
-    staging,
-    next: join(staging, 'next'),
-    previous: join(staging, 'previous'),
-    cleanup: staging + '-cleanup',
-  };
-}
-
-function cleanSitePublications(cleanup) {
-  const parent = dirname(cleanup);
-  const name = basename(cleanup);
-  try {
-    for (const entry of readdirSync(parent, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const retired =
-        entry.name.startsWith(`${name}-`) &&
-        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(entry.name.slice(name.length + 1));
-      if (entry.name !== name && !retired) continue;
-      try {
-        rmSync(join(parent, entry.name), { recursive: true, force: true });
-      } catch (error) {
-        console.warn(`[tokenbook] Could not clean up publication files: ${error.message}`);
-      }
-    }
-  } catch (error) {
-    if (error.code !== 'ENOENT') {
-      console.warn(`[tokenbook] Could not clean up publication files: ${error.message}`);
-    }
-  }
-}
-
-function recoverSitePublication(out, { staging, next, previous, cleanup }) {
-  const journal = lstatSync(staging, { throwIfNoEntry: false });
-  if (journal) {
-    if (!journal.isDirectory()) throw new Error(`Invalid publication directory: ${shown(staging)}`);
-    const marker = join(staging, 'tokenbook-site');
-    if (!existsSync(marker) && readdirSync(staging).length) {
-      throw new Error(`Unrecognized publication directory: ${shown(staging)}`);
-    }
-    if (lstatSync(previous, { throwIfNoEntry: false })) {
-      if (!lstatSync(out, { throwIfNoEntry: false })) renameSync(previous, out);
-      else if (existsSync(next)) {
-        throw new Error(`${out} appeared during publication. Previous site: ${shown(previous)}`);
-      }
-    }
-    // У каждой завершённой публикации своя папка, чтобы освободить место для следующей сборки.
-    try {
-      renameSync(staging, `${cleanup}-${randomUUID()}`);
-    } catch (error) {
-      console.warn(`[tokenbook] Could not clean up publication files: ${error.message}`);
-    }
-  }
-  cleanSitePublications(cleanup);
-}
-
-const SITE_MARKER = 'tokenbook static site\n';
-
-function* siteEntries(root) {
-  // Рекурсивный readdirSync в Node.js 22 заходит в симлинки на каталоги.
-  const dirs = [root];
-  for (const dir of dirs) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      yield entry;
-      if (entry.isDirectory()) dirs.push(join(dir, entry.name));
-    }
-  }
-}
-
-function canPublishSite(out) {
-  const info = lstatSync(out, { throwIfNoEntry: false });
-  if (!info) return true;
-  if (!info.isDirectory()) return false;
-  if (!readdirSync(out).length) return true;
-  if (!lstatSync(join(out, '_next'), { throwIfNoEntry: false })?.isDirectory()) return false;
-  const marker = join(out, '.tokenbook-site');
-  if (lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
-    return readFileSync(marker, 'utf8').startsWith(SITE_MARKER);
-  }
-  // Сборки до появления метки можно обновить по признакам страницы Tokenbook.
-  const index = join(out, 'index.html');
-  if (!lstatSync(index, { throwIfNoEntry: false })?.isFile()) return false;
-  const html = readFileSync(index, 'utf8');
-  return (
-    html.includes('class="tb-root"') && html.includes('https://github.com/prosazhin/tokenbook')
-  );
-}
-
-async function withSitePublication(out, publish) {
-  const transaction = sitePublication(out);
-  if (!publish && !lstatSync(transaction.staging, { throwIfNoEntry: false })) {
-    cleanSitePublications(transaction.cleanup);
-    return;
-  }
-  const { withProjectLock } = await import('../dist/core/project-lock.js');
-  const roots = [realpathSync(dirname(out))];
-  if (publish) {
-    const project = realpathSync(configDir);
-    if (project !== roots[0]) {
-      const state = join(project, '.tokenbook');
-      try {
-        accessSync(existsSync(state) ? state : project, constants.W_OK);
-        roots.push(project);
-      } catch (error) {
-        // Tokenbook не может начать запись в проект только для чтения.
-        if (!['EACCES', 'EPERM', 'EROFS'].includes(error.code)) throw error;
-      }
-    }
-  }
-  // Две сборки могут использовать папку проекта друг друга как родителя результата.
-  roots.sort();
-  let locked = false;
-  const run = async () => {
-    locked = true;
-    recoverSitePublication(out, transaction);
-    if (!publish) return;
-    try {
-      publish(transaction);
-    } catch (error) {
-      try {
-        recoverSitePublication(out, transaction);
-      } catch (recovery) {
-        throw new Error(`${error.message}. ${recovery.message}`, { cause: error });
-      }
-      throw error;
-    }
-    recoverSitePublication(out, transaction);
-  };
-  try {
-    await withProjectLock(roots[0], () => (roots[1] ? withProjectLock(roots[1], run) : run()));
-  } catch (error) {
-    if (
-      locked ||
-      command !== 'start' ||
-      !['EACCES', 'EPERM', 'EROFS'].includes(error.code) ||
-      !lstatSync(transaction.staging, { throwIfNoEntry: false })?.isDirectory() ||
-      !lstatSync(join(transaction.staging, 'tokenbook-site'), {
-        throwIfNoEntry: false,
-      })?.isFile() ||
-      lstatSync(transaction.next, { throwIfNoEntry: false }) ||
-      !lstatSync(join(out, '.tokenbook-site'), { throwIfNoEntry: false })?.isFile() ||
-      !canPublishSite(out)
-    ) {
-      throw error;
-    }
-    console.warn(`[tokenbook] Could not clean up publication files: ${error.message}`);
-  }
-}
-
 if (command === 'start') {
-  await withSitePublication(outDir).catch((error) => fail(error.message));
+  await recoverSite(outDir, { shown, allowReadOnly: true }).catch((error) => fail(error.message));
   if (!existsSync(outDir)) fail(`No built site in ${outDir}. Run \`tokenbook build\` first`);
   const port = Number(args.port ?? process.env.PORT) || 3000;
   await serve({
@@ -860,10 +697,10 @@ if (command === 'init') {
 
 if (command === 'usage') {
   const core = await loadCore();
-  const model = await core
-    .loadTokenbook(configPath)
-    .catch((error) => fail(error.message.replace(/^\[tokenbook\] /, '')));
-  const config = await core.loadConfig(configPath);
+  const { loadProjectModel } = await import('../dist/core/load.js');
+  const { config, model } = await loadProjectModel(configPath).catch((error) =>
+    fail(error.message.replace(/^\[tokenbook\] /, ''))
+  );
   const paths = positionals.slice(1);
   // Без путей — папки из ключа `usage` (от папки конфига), иначе текущая папка.
   const report = await core
@@ -968,7 +805,7 @@ if (command === 'context') {
   await core
     .writeContext(configPath, { out: outDir })
     .catch((error) => fail(error.message.replace(/^\[tokenbook\] /, '')));
-  const written = CONTEXT_FILES.filter((file) => config.context?.files?.[file] !== false);
+  const written = core.CONTEXT_FILES.filter((file) => config.context?.files?.[file] !== false);
   console.log(
     `[tokenbook] ${written.join(', ') || 'no files: all of them are switched off in the config'} → ${shown(outDir)}`
   );
@@ -977,7 +814,7 @@ if (command === 'context') {
 
 // ─── Временное приложение ────────────────────────────────────────────────────
 
-function writeApp(workDir, { isBuild }) {
+function writeApp(workDir, { isBuild, contextFiles }) {
   // В dev всегда включена правка (и «Настройки», «Помощь»); сборка — только сайт.
   const edit = !isBuild;
   const appDir = join(workDir, 'app');
@@ -987,10 +824,10 @@ function writeApp(workDir, { isBuild }) {
   // `publish.agents: false` — файлов для ИИ в собранном сайте нет (в `dev` они остаются).
   const contextRoutes = Object.fromEntries(
     (edit
-      ? CONTEXT_FILES
+      ? contextFiles
       : config.publish?.agents === false
         ? []
-        : CONTEXT_FILES.filter((file) => config.context?.files?.[file] !== false)
+        : contextFiles.filter((file) => config.context?.files?.[file] !== false)
     ).map((file) => [
       `app/${file}/route.js`,
       `import { tokenbook } from '../tokenbook.mjs';
@@ -1236,7 +1073,8 @@ async function watchTokens() {
 }
 
 if (command === 'dev') {
-  writeApp(workRoot, { isBuild: false });
+  const { CONTEXT_FILES } = await loadCore();
+  writeApp(workRoot, { isBuild: false, contextFiles: CONTEXT_FILES });
   await watchTokens();
   // dev пишет в файлы проекта: сервер слушает только этот компьютер, а не всю сеть.
   process.exit(
@@ -1245,7 +1083,7 @@ if (command === 'dev') {
 }
 
 if (command === 'build') {
-  const { CHANGELOG_DIR } = await loadCore();
+  const { CHANGELOG_DIR, CONTEXT_FILES } = await loadCore();
   // rmSync ниже стирает папку целиком — нельзя, чтобы это был проект или его родитель.
   // Проверяем до сборки, чтобы не ждать Next впустую.
   const inside = (parent, child) => {
@@ -1314,7 +1152,7 @@ if (command === 'build') {
   } catch (error) {
     fail(error.message);
   }
-  await withSitePublication(outDir).catch((error) => fail(error.message));
+  await recoverSite(outDir, { shown }).catch((error) => fail(error.message));
   // Папка с чужими файлами (например, `--out src`): в ней нет прошлой сборки — не стираем.
   if (!canPublishSite(outDir)) {
     fail(
@@ -1324,140 +1162,16 @@ if (command === 'build') {
   mkdirSync(workRoot, { recursive: true });
   const workDir = mkdtempSync(join(workRoot, 'run-'));
   process.once('exit', () => rmSync(workDir, { recursive: true, force: true }));
-  writeApp(workDir, { isBuild: true });
+  writeApp(workDir, { isBuild: true, contextFiles: CONTEXT_FILES });
   const code = await runNext(workDir, ['build']);
   if (code !== 0) process.exit(code);
   mkdirSync(dirname(outDir), { recursive: true });
-  await withSitePublication(outDir, ({ staging, next, previous }) => {
-    mkdirSync(staging, { mode: 0o700 });
-    writeFileSync(join(staging, 'tokenbook-site'), '', { flag: 'wx' });
-    // Сегменты `__next.*.txt` нужны предзагрузке. Ссылки сайта используют `index.txt`.
-    cpSync(join(workDir, 'out'), next, {
-      recursive: true,
-      filter: (source) => !/^__next\..*\.txt$/.test(basename(source)),
-    });
-    const generated = [...siteEntries(next)]
-      .filter((entry) => !entry.isDirectory())
-      .map((entry) => relative(next, join(entry.parentPath, entry.name)).split(sep).join('/'))
-      .sort();
-    writeFileSync(join(next, '.tokenbook-site'), SITE_MARKER + JSON.stringify(generated) + '\n', {
-      flag: 'wx',
-    });
-    if (!canPublishSite(outDir)) {
-      throw new Error(
-        `${shown(outDir)} changed during the build. Choose a dedicated output folder`
-      );
-    }
-    let checkedConfig;
-    if (lstatSync(outDir, { throwIfNoEntry: false })) {
-      const marker = join(outDir, '.tokenbook-site');
-      const manifest = lstatSync(marker, { throwIfNoEntry: false })?.isFile()
-        ? readFileSync(marker, 'utf8').slice(SITE_MARKER.length).trim()
-        : '';
-      const paths = manifest ? JSON.parse(manifest) : undefined;
-      if (manifest && (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string'))) {
-        throw new Error(
-          `Invalid Tokenbook build manifest: ${shown(join(outDir, '.tokenbook-site'))}`
-        );
-      }
-      const owned = paths ? new Set(paths) : undefined;
-      const entries = [...siteEntries(outDir)];
-      const copied = new Map();
-      for (const entry of entries) {
-        if (entry.isDirectory()) continue;
-        const source = join(entry.parentPath, entry.name);
-        const path = relative(outDir, source).split(sep).join('/');
-        if (path === '.tokenbook-site') continue;
-        // У старых сборок узнаём служебные пути и страницы Next. Файлы контекста без списка сохраняем.
-        const generatedBefore = owned
-          ? owned.has(path)
-          : path.startsWith('_next/') ||
-            /^tokenbook-search\/[^/]+\.json$/.test(path) ||
-            /^tokenbook-cards\/[^/]+\/\d+-[a-f0-9]{20}\.json$/.test(path) ||
-            [
-              'index.html',
-              'index.txt',
-              '404.html',
-              '404/index.html',
-              '_not-found/index.html',
-              '_not-found/index.txt',
-            ].includes(path) ||
-            (['index.html', 'index.txt'].includes(entry.name) &&
-              lstatSync(join(entry.parentPath, 'index.html'), {
-                throwIfNoEntry: false,
-              })?.isFile() &&
-              lstatSync(join(entry.parentPath, 'index.txt'), { throwIfNoEntry: false })?.isFile() &&
-              /class="tb-root"|NEXT_REDIRECT;replace;[^;]*\/audit\/?#check-/.test(
-                readFileSync(join(entry.parentPath, 'index.html'), 'utf8')
-              ));
-        if (entry.isFile() && generatedBefore) continue;
-        const destination = join(next, path);
-        const info = lstatSync(source, { bigint: true });
-        const generatedFile = lstatSync(destination, { bigint: true, throwIfNoEntry: false });
-        if (generatedFile) {
-          if (
-            !owned &&
-            CONTEXT_FILES.includes(path) &&
-            info.isFile() &&
-            generatedFile.isFile() &&
-            info.size === generatedFile.size &&
-            readFileSync(source).equals(readFileSync(destination))
-          ) {
-            copied.set(path, info);
-            continue;
-          }
-          throw new Error(`The build would overwrite a manual file: ${shown(join(outDir, path))}`);
-        }
-        mkdirSync(dirname(destination), { recursive: true });
-        copied.set(path, info);
-        if (info.isSymbolicLink()) {
-          const type =
-            process.platform === 'win32' &&
-            statSync(source, { throwIfNoEntry: false })?.isDirectory()
-              ? 'dir'
-              : 'file';
-          symlinkSync(readlinkSync(source), destination, type);
-        } else {
-          cpSync(source, destination, {
-            force: false,
-            errorOnExist: true,
-            preserveTimestamps: true,
-          });
-        }
-      }
-      checkedConfig = verifyCurrentOutput();
-      renameSync(outDir, previous);
-      const current = new Set(
-        [...siteEntries(previous)].map((entry) =>
-          relative(previous, join(entry.parentPath, entry.name))
-        )
-      );
-      if (
-        entries.length !== current.size ||
-        entries.some(
-          (entry) => !current.has(relative(outDir, join(entry.parentPath, entry.name)))
-        ) ||
-        [...copied].some(([path, before]) => {
-          const after = lstatSync(join(previous, path), { bigint: true, throwIfNoEntry: false });
-          return (
-            !after ||
-            before.dev !== after.dev ||
-            before.ino !== after.ino ||
-            before.mtimeNs !== after.mtimeNs ||
-            before.ctimeNs !== after.ctimeNs
-          );
-        })
-      ) {
-        throw new Error(
-          `${shown(outDir)} changed while copying manual files. Try the build again.`
-        );
-      }
-    }
-    checkedConfig ??= verifyCurrentOutput();
-    if (checkedConfig !== readFileSync(configPath, 'utf8')) {
-      throw new Error('The configuration changed during publication. Run the build again.');
-    }
-    renameSync(next, outDir);
+  await publishSite(outDir, {
+    configPath,
+    exportDir: join(workDir, 'out'),
+    shown,
+    verifyCurrentOutput,
+    contextFiles: CONTEXT_FILES,
   }).catch((error) => fail(error.message));
   console.log(`\n[tokenbook] Static site: ${shown(outDir)}`);
 }

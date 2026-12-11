@@ -7,7 +7,9 @@ import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path
 import { glob } from 'tinyglobby';
 import { initFiles } from './init.ts';
 import { formatJson } from './json-edit.ts';
-import { buildModel, loadConfig, type Json } from './load.ts';
+import type { Json } from './json.ts';
+import { buildModel } from './load.ts';
+import { loadConfig } from './token-sources.ts';
 import { colorFromHex } from './normalize.ts';
 import {
   commitProjectFiles,

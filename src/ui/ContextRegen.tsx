@@ -3,7 +3,7 @@
 import { ArrowDownTrayIcon } from '@heroicons/react/16/solid';
 import { Badge, Button, Input } from '@prosazhin/pbcomponents';
 import { useState } from 'react';
-import type { ContextWrite } from '../core/edit.ts';
+import type { ContextWrite } from '../core/project-assets.ts';
 import { getEditMessages } from '../i18n-edit.ts';
 import { editRequest } from './edit-request.ts';
 import { useEdit } from './EditContext.tsx';

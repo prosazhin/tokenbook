@@ -3,7 +3,7 @@
 import { Badge, Button } from '@prosazhin/pbcomponents';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import type { GenerateWrite } from '../core/edit.ts';
+import type { GenerateWrite } from '../core/project-assets.ts';
 import { GENERATE_FORMATS } from '../core/features.ts';
 import { getEditMessages } from '../i18n-edit.ts';
 import { editRequest } from './edit-request.ts';

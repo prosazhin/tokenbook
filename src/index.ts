@@ -1,4 +1,8 @@
-export { buildModel, loadConfig, loadTokenbook, TokenReferenceError } from './core/load.ts';
+export { buildModel, loadTokenbook } from './core/load.ts';
+export { loadConfig } from './core/token-sources.ts';
+export { TokenReferenceError } from './core/token-document.ts';
+export { writeChangelog } from './core/changelog-write.ts';
+export { writeContext, writeGenerated } from './core/project-assets.ts';
 export { recoverProject } from './core/project-lock.ts';
 export { checkTokens, DTCG_TYPES, formatCheckReport, validateValue } from './core/check.ts';
 export {
@@ -25,10 +29,7 @@ export {
   readRule,
   readToken,
   updateToken,
-  writeChangelog,
-  writeContext,
   writeEditable,
-  writeGenerated,
   writeRule,
 } from './core/edit.ts';
 export {
@@ -107,7 +108,6 @@ export { codeNames, cssUsage, cssVarLabel, fieldVar, typographyFields } from './
 export * from './core/format.ts';
 export type * from './core/types.ts';
 export type {
-  ContextWrite,
   EditableFile,
   EditableKind,
   RuleData,
@@ -115,6 +115,7 @@ export type {
   TokenEdit,
   TokenSource,
 } from './core/edit.ts';
+export type { ContextWrite } from './core/project-assets.ts';
 export type { Settings, ThemeSetting } from './core/settings.ts';
 export type { ValueInput } from './core/token-input.ts';
 export type { CssBlock } from './core/css.ts';

@@ -12,7 +12,8 @@ import {
   luminance,
 } from '../src/core/format.ts';
 import { removeMember } from '../src/core/json-edit.ts';
-import { flatten, loadConfig } from '../src/core/load.ts';
+import { flatten } from '../src/core/token-document.ts';
+import { loadConfig } from '../src/core/token-sources.ts';
 import { handleMcpMessage } from '../src/core/mcp.ts';
 import { normalizeTokens } from '../src/core/normalize.ts';
 import { fromTokensStudio } from '../src/core/tokens-studio.ts';

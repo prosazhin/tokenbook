@@ -183,6 +183,14 @@ export const generateStaticParams = tokenbook.cardRoute.generateStaticParams;\n`
     await mkdir(installed, { recursive: true });
     await run('tar', ['-xzf', join(project, filename), '--strip-components=1', '-C', installed]);
 
+    const { stdout: cliVersion } = await run(
+      process.execPath,
+      [join(installed, 'bin/tokenbook.mjs'), '--version'],
+      { cwd: project }
+    );
+    const { version } = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'));
+    assert.equal(cliVersion.trim(), version);
+
     await run(
       process.execPath,
       [

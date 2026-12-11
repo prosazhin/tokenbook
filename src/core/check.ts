@@ -5,21 +5,21 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { changelogFiles, readChangelogFile } from './changelog.ts';
 import { configTokenReference, isPair } from './contrast.ts';
 import { pageFiles, pageId } from './pages.ts';
+import { isObject, type Json } from './json.ts';
 import {
   ALIAS,
-  createResolver,
-  deepMerge,
-  expandGroups,
   flatten,
-  isObject,
-  normalizing,
-  readTokenSources,
+  resolveDocument,
   TokenDocumentError,
   TokenReferenceError,
-  type Json,
-  type RawToken,
+} from './token-document.ts';
+import {
+  DEFAULT_MODE,
+  mergeTokenFiles,
+  normalizing,
+  readTokenSources,
   type TokenFile,
-} from './load.ts';
+} from './token-sources.ts';
 import { OVERVIEW_RULE, ruleFiles } from './rules.ts';
 import { jsonPointer } from './normalize.ts';
 import { readProjectSnapshot } from './project-lock.ts';
@@ -47,8 +47,6 @@ export interface CheckReport {
   files: number;
   tokens: number;
 }
-
-const DEFAULT_MODE = 'default';
 
 // ─── Форма значений по типам ─────────────────────────────────────────────────
 
@@ -481,23 +479,22 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
     }
   }
 
-  const baseTree = base.reduce<Json>((tree, { json }) => deepMerge(tree, json), {});
-  const modes: [
-    string,
-    Map<string, RawToken>,
-    Map<string, string[]>,
-    ReturnType<typeof createResolver>,
-  ][] = [];
+  const baseTree = mergeTokenFiles(base);
+  const modes: {
+    mode: string;
+    tokens: ReturnType<typeof flatten>;
+    themeDefs: Map<string, string[]>;
+    resolveToken: ReturnType<typeof resolveDocument>['resolveToken'];
+  }[] = [];
   const fileOf = (id: string, themeDefs: Map<string, string[]>) =>
     themeDefs.get(id)?.at(-1) ?? baseDefs.get(id)?.at(-1);
   const modeList = (mode: string) => (mode === DEFAULT_MODE ? undefined : [mode]);
   for (const [mode, files] of themes.length ? themes : ([[DEFAULT_MODE, []]] as const)) {
     try {
-      const tree = expandGroups(
-        files.reduce<Json>((acc, { json }) => deepMerge(acc, json), structuredClone(baseTree))
+      const { tokens, resolveToken } = resolveDocument(
+        mergeTokenFiles(files, structuredClone(baseTree))
       );
-      const tokens = flatten(tree);
-      modes.push([mode, tokens, definitions(files), createResolver(tokens, tree)]);
+      modes.push({ mode, tokens, themeDefs: definitions(files), resolveToken });
     } catch (error) {
       if (!(error instanceof TokenDocumentError)) throw error;
       add({
@@ -519,7 +516,7 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
 
   if (config.designMd?.primary !== undefined && modes.length > 0) {
     const { primary } = config.designMd;
-    const [mode, tokens, , resolveToken] = modes[0];
+    const { mode, tokens, resolveToken } = modes[0];
     const type =
       typeof primary === 'string' && tokens.has(primary)
         ? (() => {
@@ -541,7 +538,7 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
   }
 
   const ids = new Set<string>();
-  for (const [mode, tokens, themeDefs, resolve] of modes) {
+  for (const { mode, tokens, themeDefs, resolveToken: resolve } of modes) {
     for (const raw of tokens.values()) {
       ids.add(raw.id);
       const file = fileOf(raw.id, themeDefs);
@@ -664,9 +661,9 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
   // Токены, которые есть не во всех темах.
   if (themes.length > 0) {
     for (const id of ids) {
-      const missing = modes.filter(([, tokens]) => !tokens.has(id)).map(([mode]) => mode);
+      const missing = modes.filter(({ tokens }) => !tokens.has(id)).map(({ mode }) => mode);
       if (missing.length === 0) continue;
-      const [, , themeDefs] = modes.find(([, tokens]) => tokens.has(id))!;
+      const { themeDefs } = modes.find(({ tokens }) => tokens.has(id))!;
       add({
         level: 'warning',
         code: 'missing-in-theme',
