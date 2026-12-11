@@ -98,6 +98,32 @@ describe('foreign token files', () => {
     ]);
   });
 
+  it('keeps a flat token that also becomes a group and preserves its pointers', async () => {
+    const entries = [
+      ['button-gap', { $type: 'dimension', $value: '8px' }],
+      ['button-gap-small', { $type: 'dimension', $value: '4px' }],
+      ['layout-gap', { $ref: '#/button-gap' }],
+      ['layout-value', { $type: 'number', $ref: '#/button-gap/$value/value' }],
+    ];
+    for (const definitions of [entries, [...entries].reverse()]) {
+      const model = await modelFrom(
+        { 'tokens/a.json': Object.fromEntries(definitions) },
+        { nameSeparator: '-' }
+      );
+      assert.deepEqual(
+        Object.fromEntries(
+          modelTokens(model).map(({ token }) => [token.id, token.modes.default.css])
+        ),
+        {
+          'button.gap': '8px',
+          'button.gap.small': '4px',
+          'layout.gap': '8px',
+          'layout.value': '8',
+        }
+      );
+    }
+  });
+
   it('splits a wrapper group (core, semantic) into sections', async () => {
     const model = await modelFrom({
       'tokens/a.json': {

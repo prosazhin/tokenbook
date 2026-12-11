@@ -31,9 +31,13 @@ const round = (value: number, digits = 3) => Number(value.toFixed(digits));
 /** Токены по видам: цвета, размеры, длительности, числа, шрифты, стили текста. */
 const groups = (model: TokenbookModel) => {
   const tokens = modelTokens(model).map(({ token }) => token);
+  const colors = tokens.filter((token) => token.type === 'color');
+  const convertible = new Set(
+    colors.filter((token) => Object.values(token.modes).some((value) => parseColor(value.css)))
+  );
   return {
-    colors: tokens.filter((token) => token.type === 'color' && parseColor(css(token))),
-    skipped: tokens.filter((token) => token.type === 'color' && !parseColor(css(token))),
+    colors: [...convertible],
+    skipped: colors.filter((token) => !convertible.has(token)),
     dimensions: tokens.filter(
       (token) => token.type === 'dimension' && toPixels(css(token)) !== null
     ),
@@ -67,6 +71,16 @@ const uniqueNames = () => {
 };
 
 // ─── SwiftUI ─────────────────────────────────────────────────────────────────
+
+const SWIFT_KEYWORDS = new Set(
+  (
+    'Any Self Protocol Type as associatedtype break case catch class continue default defer deinit do ' +
+    'else enum extension fallthrough false fileprivate for func guard if import in init inout internal ' +
+    'is let nil open operator private protocol public repeat rethrows return self static struct subscript ' +
+    'super switch throw throws true try typealias var where while'
+  ).split(' ')
+);
+const swiftIdentifier = (name: string) => (SWIFT_KEYWORDS.has(name) ? `\`${name}\`` : name);
 
 const swiftName = (token: TokenModel) => {
   const [first = 'token', ...rest] = words(token);
@@ -113,7 +127,7 @@ export function swiftFile(model: TokenbookModel): string {
   const names = new Map<TokenModel, string>();
   const named = (list: TokenModel[]) => {
     const unique = uniqueNames();
-    for (const token of list) names.set(token, unique(swiftName(token)));
+    for (const token of list) names.set(token, swiftIdentifier(unique(swiftName(token))));
   };
   [colors, dimensions, durations, numbers, families, styles].forEach(named);
   const family = families[0] ? familyName(css(families[0])) : '';
@@ -122,32 +136,43 @@ export function swiftFile(model: TokenbookModel): string {
     colors
       .filter((token) => parseColor(css(token, mode)))
       .map((token) => `public static let ${names.get(token)} = ${swiftColor(css(token, mode))}`);
+  const uniqueTheme = uniqueNames();
   const themes = others.flatMap((mode) => {
     const themed = colors.filter(
-      (token) => token.themed && css(token, mode) && css(token, mode) !== css(token, base)
+      (token) => css(token, mode) !== css(token, base) && parseColor(css(token, mode))
     );
+    if (!themed.length) return [];
     const enumName = mode
       .split(/[^A-Za-z0-9]+/)
       .filter(Boolean)
       .map((word) => word[0].toUpperCase() + word.slice(1))
       .join('');
     return swiftEnum(
-      /^\d/.test(enumName) ? `Theme${enumName}` : enumName,
-      themed
-        .filter((token) => parseColor(css(token, mode)))
-        .map((token) => `public static let ${names.get(token)} = ${swiftColor(css(token, mode))}`),
+      swiftIdentifier(
+        uniqueTheme(!enumName || /^\d/.test(enumName) ? `Theme${enumName}` : enumName)
+      ),
+      themed.map(
+        (token) => `public static let ${names.get(token)} = ${swiftColor(css(token, mode))}`
+      ),
       ''
     );
   });
 
   const colorBody = [...colorLines(base), ...(themes.length > 0 ? ['', ...themes] : [])];
   const lines = [
-    `// Tokens from tokenbook: ${model.title}. Generated file, do not edit.`,
+    `// Tokens from tokenbook: ${model.title.replace(/\s+/g, ' ')}. Generated file, do not edit.`,
     ...(model.modes.length > 1
-      ? [`// Values of the ${base} theme; other themes are nested enums in Tokens.Colors.`]
+      ? [
+          `// Values of the ${base.replace(/\s+/g, ' ')} theme; other themes are nested enums in Tokens.Colors.`,
+        ]
       : []),
     ...(skipped.length > 0
-      ? [`// Not converted (not sRGB): ${skipped.map((token) => token.id).join(', ')}`]
+      ? [
+          `// Not converted (not sRGB): ${skipped
+            .map((token) => token.id)
+            .join(', ')
+            .replace(/\s+/g, ' ')}`,
+        ]
       : []),
     'import SwiftUI',
     '',
@@ -202,7 +227,7 @@ export function swiftFile(model: TokenbookModel): string {
 // ─── Android ─────────────────────────────────────────────────────────────────
 
 const androidName = (token: TokenModel) => {
-  const name = words(token).join('_').toLowerCase();
+  const name = words(token).join('_').toLowerCase() || 'token';
   return /^\d/.test(name) ? `_${name}` : name;
 };
 
@@ -215,6 +240,7 @@ const androidColor = (value: string) => {
 
 const escapeXml = (value: string) =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const xmlComment = (value: string) => value.replace(/-(?=-)/g, '- ');
 
 /** Размер шрифта — в `sp`, остальное — в `dp` (1px CSS = 1dp). */
 const isFontSize = (token: TokenModel) =>
@@ -236,30 +262,29 @@ export function androidFile(model: TokenbookModel): string {
   const modeSuffix = (mode: string) => mode.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   const lines = [
     '<?xml version="1.0" encoding="utf-8"?>',
-    `<!-- Tokens from tokenbook: ${escapeXml(model.title)}. Generated file, do not edit. -->`,
+    `<!-- Tokens from tokenbook: ${xmlComment(model.title)}. Generated file, do not edit. -->`,
     ...(others.length > 0
       ? [
-          `<!-- Values of the ${escapeXml(base)} theme; colors of other themes end with the theme name. -->`,
+          `<!-- Values of the ${xmlComment(base)} theme; colors of other themes end with the theme name. -->`,
         ]
       : []),
     ...(skipped.length > 0
       ? [
-          `<!-- Not converted (not sRGB): ${escapeXml(skipped.map((token) => token.id).join(', '))} -->`,
+          `<!-- Not converted (not sRGB): ${xmlComment(skipped.map((token) => token.id).join(', '))} -->`,
         ]
       : []),
     '<resources>',
-    ...colors.map(
-      (token) => `  <color name="${name.get(token)}">${androidColor(css(token, base))}</color>`
-    ),
+    ...colors
+      .filter((token) => parseColor(css(token, base)))
+      .map(
+        (token) => `  <color name="${name.get(token)}">${androidColor(css(token, base))}</color>`
+      ),
     ...others.flatMap((mode) =>
       colors
-        .filter(
-          (token) =>
-            token.themed && parseColor(css(token, mode)) && css(token, mode) !== css(token, base)
-        )
+        .filter((token) => parseColor(css(token, mode)) && css(token, mode) !== css(token, base))
         .map(
           (token) =>
-            `  <color name="${name.get(token)}_${modeSuffix(mode)}">${androidColor(css(token, mode))}</color>`
+            `  <color name="${unique(`${name.get(token)}_${modeSuffix(mode)}`)}">${androidColor(css(token, mode))}</color>`
         )
     ),
     ...dimensions.map(

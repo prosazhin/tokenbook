@@ -23,30 +23,61 @@ export async function ruleFiles(config: ResolvedConfig): Promise<Map<string, str
 
 /** Правила: ключ → Markdown без пустых строк по краям. */
 export async function loadRules(config: ResolvedConfig): Promise<Record<string, string>> {
-  const rules: Record<string, string> = {};
+  const rules = new Map<string, string>();
   for (const [key, file] of await ruleFiles(config)) {
     const text = (await readFile(file, 'utf8')).trim();
-    if (text) rules[key] = text;
+    if (text) rules.set(key, text);
   }
-  return rules;
+  return Object.fromEntries(rules);
 }
 
 /** Ссылки на токены в тексте правил: `{color.text.primary}` (вне кода). */
 export const RULE_REFERENCE = /\{([^{}\s]+)\}/g;
+
+function fencedLines(lines: string[]) {
+  let fence: { marker: string; quoteDepth: number } | undefined;
+  return lines.map((line) => {
+    const quote = /^(?: {0,3}>[ \t]?)+/.exec(line)?.[0] ?? '';
+    const quoteDepth = quote.split('>').length - 1;
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.slice(quote.length).trimEnd());
+    if (fence && quoteDepth < fence.quoteDepth) fence = undefined;
+    if (fence) {
+      if (
+        marker &&
+        quoteDepth === fence.quoteDepth &&
+        marker[1].startsWith(fence.marker) &&
+        !marker[2]
+      ) {
+        fence = undefined;
+      }
+      return true;
+    }
+    if (marker && (marker[1][0] === '~' || !marker[2].includes('`'))) {
+      fence = { marker: marker[1], quoteDepth };
+      return true;
+    }
+    return false;
+  });
+}
 
 /**
  * Заменяет `{id}` вне кода (`` `…` `` и блоков ```) через `replace`.
  * Нужна сайту (ссылки на карточки) и контексту для ИИ (CSS-переменные).
  */
 export function replaceReferences(markdown: string, replace: (id: string) => string | null) {
-  return markdown
-    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part.replace(RULE_REFERENCE, (match, id: string) => replace(id) ?? match)
+  const lines = markdown.split('\n');
+  const fenced = fencedLines(lines);
+  return lines
+    .map((line, index) =>
+      fenced[index]
+        ? line
+        : line.replace(
+            /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\{([^{}\s]+)\}/g,
+            (match, _ticks: string | undefined, id: string | undefined) =>
+              id === undefined ? match : (replace(id) ?? match)
+          )
     )
-    .join('');
+    .join('\n');
 }
 
 /**
@@ -55,11 +86,10 @@ export function replaceReferences(markdown: string, replace: (id: string) => str
  */
 export function setHeadingLevel(markdown: string, top: number) {
   const lines = markdown.split('\n');
-  let fence = false;
-  const headings = lines.map((line) => {
-    if (/^```/.test(line)) fence = !fence;
-    return fence ? 0 : (line.match(/^(#{1,6})\s/)?.[1].length ?? 0);
-  });
+  const fenced = fencedLines(lines);
+  const headings = lines.map((line, index) =>
+    fenced[index] ? 0 : (line.match(/^(#{1,6})\s/)?.[1].length ?? 0)
+  );
   const levels = headings.filter(Boolean);
   if (levels.length === 0) return markdown;
   const shift = top - Math.min(...levels);

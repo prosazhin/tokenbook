@@ -3,7 +3,7 @@
 import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/16/solid';
 import { Button, Dialog, Tooltip } from '@prosazhin/pbcomponents';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import type { TokenModel } from '../core/types.ts';
 import { useClientText } from './ClientText.tsx';
 import { useEdit } from './EditContext.tsx';
@@ -112,7 +112,7 @@ const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
   const prevId = position > 0 ? ids[position - 1] : undefined;
   const nextId = position >= 0 ? ids[position + 1] : undefined;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (position < 0 || editing || creating) return;
     const onKey = (event: KeyboardEvent) => {
       if (

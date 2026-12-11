@@ -7,6 +7,7 @@ import { nearestByValue } from './nearest.ts';
 import { contrastRatio, wcag } from './contrast.ts';
 import { cssUsage } from './usage.ts';
 import { publishedModel } from './context.ts';
+import { isObject } from './json.ts';
 import { searchIndex, searchTokens } from './search.ts';
 import { allTokens, modelTokens, ruleKeysFor, ruleTargets } from './tree.ts';
 import type { McpToolId } from './features.ts';
@@ -171,7 +172,7 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
   const colorIn = (side: unknown, mode: string) => {
     const value = String(side ?? '').trim();
     const token = tokens.get(value.replace(/^\{|\}$/g, ''));
-    if (token) return (token.modes[mode] ?? Object.values(token.modes)[0])?.css;
+    if (token) return token.modes[mode]?.css ?? Object.values(token.modes)[0]?.css;
     // Похоже на id токена (`color.txt.primary`), а токена нет: опечатка, а не «не тот формат цвета».
     if (/^\{?[\w$-]+(\.[\w$-]+)+\}?$/.test(value) || /^\{.*\}$/.test(value)) {
       throw new Error(`Token not found: ${value}. Try find_tokens.`);
@@ -232,7 +233,7 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
 
   if (name === 'list_rules') {
     const keys = args.section
-      ? ruleTargets(sectionOf(args.section)).filter((key) => model.rules[key])
+      ? ruleTargets(sectionOf(args.section)).filter((key) => Object.hasOwn(model.rules, key))
       : Object.keys(model.rules);
     return keys.map((key) => ({ key, markdown: model.rules[key] }));
   }
@@ -284,10 +285,12 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
       throw new Error(`Unknown theme. Available: ${model.modes.join(', ')}`);
     }
     const limit = Math.min(Math.max(Number(args.limit) || 5, 1), 20);
-    const surface = model.surfaces[mode] ? colorIn(model.surfaces[mode], mode) : undefined;
+    const surface = Object.hasOwn(model.surfaces, mode)
+      ? colorIn(model.surfaces[mode], mode)
+      : undefined;
     const near = nearestByValue(
       [...tokens.values()].flatMap((token) => {
-        const css = (token.modes[mode] ?? Object.values(token.modes)[0])?.css;
+        const css = token.modes[mode]?.css ?? Object.values(token.modes)[0]?.css;
         return css ? [{ id: token.id, type: token.type, css }] : [];
       }),
       value,
@@ -337,7 +340,7 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
       ? modelTokens(model).find(({ token }) => token.id === find(args.id).id)?.section.id
       : undefined;
     return ['index', ...(section ? [section] : []), ...keys]
-      .filter((key, index, list) => list.indexOf(key) === index && model.rules[key])
+      .filter((key, index, list) => list.indexOf(key) === index && Object.hasOwn(model.rules, key))
       .map((key) => ({ key, markdown: model.rules[key] }));
   }
 
@@ -349,7 +352,7 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
     return Object.fromEntries(
       modes.map((mode) => {
         const [fg, bg] = [colorIn(args.foreground, mode), colorIn(args.background, mode)];
-        const surface = model.surfaces[mode];
+        const surface = Object.hasOwn(model.surfaces, mode) ? model.surfaces[mode] : undefined;
         const ratio =
           fg && bg ? contrastRatio(fg, bg, surface ? colorIn(surface, mode) : undefined) : null;
         return [
@@ -390,9 +393,10 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
  */
 export async function handleMcpMessage(
   getModel: () => Promise<TokenbookModel>,
-  message: { id?: string | number; method?: string; params?: Args }
+  message: { id?: string | number | null; method?: string; params?: Args }
 ): Promise<object | null> {
   const { id, method, params } = message;
+  if (id === undefined) return null;
   const reply = (result: object) => ({ jsonrpc: '2.0', id, result });
   const fail = (code: number, text: string) => ({
     jsonrpc: '2.0',
@@ -428,8 +432,7 @@ export async function handleMcpMessage(
       });
     }
   }
-  // Уведомления (`notifications/*`) и всё без id ответа не требуют.
-  return id === undefined ? null : fail(-32601, `Method not found: ${method}`);
+  return fail(-32601, `Method not found: ${method}`);
 }
 
 /**
@@ -441,22 +444,31 @@ export async function handleMcpHttp(
   body: unknown
 ): Promise<{ status: number; body?: object | object[] }> {
   const messages = Array.isArray(body) ? body : [body];
-  if (messages.length === 0 || messages.some((item) => typeof item !== 'object' || item === null)) {
-    return {
-      status: 400,
-      body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
-    };
-  }
+  const invalid = { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+  if (messages.length === 0) return { status: 400, body: invalid };
   const replies: object[] = [];
   let model: Promise<TokenbookModel> | undefined;
-  for (const message of messages as Parameters<typeof handleMcpMessage>[1][]) {
-    const reply = await handleMcpMessage(() => (model ??= getModel()), message).catch(
-      (error: Error) => ({
-        jsonrpc: '2.0',
-        id: message.id ?? null,
-        error: { code: -32603, message: error.message },
-      })
-    );
+  for (const message of messages) {
+    if (
+      !isObject(message) ||
+      typeof message.method !== 'string' ||
+      (message.jsonrpc !== undefined && message.jsonrpc !== '2.0') ||
+      (message.id != null &&
+        typeof message.id !== 'string' &&
+        !(typeof message.id === 'number' && Number.isFinite(message.id)))
+    ) {
+      if (!Array.isArray(body)) return { status: 400, body: invalid };
+      replies.push(invalid);
+      continue;
+    }
+    const reply = await handleMcpMessage(
+      () => (model ??= getModel()),
+      message as Parameters<typeof handleMcpMessage>[1]
+    ).catch((error: Error) => ({
+      jsonrpc: '2.0',
+      id: message.id ?? null,
+      error: { code: -32603, message: error.message },
+    }));
     if (reply) replies.push(reply);
   }
   if (replies.length === 0) return { status: 202 };

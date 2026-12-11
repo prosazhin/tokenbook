@@ -3,7 +3,7 @@
 
 import { access, lstat, readFile } from 'node:fs/promises';
 import { constants, existsSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { environment } from './env.ts';
 import { CHANGELOG_DIR } from './changelog.ts';
 import { changelogChange } from './changelog-write.ts';
@@ -17,12 +17,14 @@ import { buildModel } from './load.ts';
 import { loadConfig, tokenSourceFiles } from './token-sources.ts';
 import {
   projectTokenFiles,
+  physicalDirectory,
   commitProjectFiles,
   planProjectChange,
   snapshotProjectFile,
   verifyProjectFile,
   type ProjectFileSnapshot,
 } from './project-files.ts';
+import { insideRoot, outside } from './project-paths.ts';
 import { recoverProject, withProjectLock } from './project-lock.ts';
 import { configFile } from './settings.ts';
 import { fromTokensStudio } from './tokens-studio.ts';
@@ -55,7 +57,7 @@ const fileName = (name: string) =>
 export const countTokens = (tree: Json): number =>
   Object.entries(tree).reduce(
     (sum, [key, value]) =>
-      key.startsWith('$') || !isObject(value)
+      (key.startsWith('$') && key !== '$root') || !isObject(value)
         ? sum
         : sum + ('$value' in value ? 1 : countTokens(value)),
     0
@@ -66,17 +68,24 @@ export function planImport(format: ImportFormat, parts: ImportPart[]): ImportPla
   const outputs: Record<string, Json> = {};
   const warnings: string[] = [];
   const themes: string[] = [];
+  const addOutput = (path: string, tree: Json) => {
+    if (Object.hasOwn(outputs, path)) {
+      throw new Error(`Multiple inputs use the same output file: ${path}. Rename one and retry.`);
+    }
+    outputs[path] = tree;
+  };
   if (format === 'css') {
     const files = parts
       .map((part) => ({ path: `${fileName(part.name)}.json`, text: part.text ?? '' }))
       .sort((a, b) => (a.path === b.path ? 0 : a.path < b.path ? -1 : 1));
     const result = fromCss(files.map((file) => file.text));
     for (const [index, base] of result.bases.entries()) {
-      if (countTokens(base) > 0) outputs[files[index].path] = base;
+      if (countTokens(base) > 0) addOutput(files[index].path, base);
     }
     for (const [name, tree] of Object.entries(result.themes)) {
-      outputs[`themes/${fileName(name)}.json`] = tree;
-      if (!themes.includes(fileName(name))) themes.push(fileName(name));
+      const theme = fileName(name);
+      addOutput(`themes/${theme}.json`, tree);
+      themes.push(theme);
     }
     warnings.push(...result.warnings);
   } else if (format === 'yaml') {
@@ -88,17 +97,18 @@ export function planImport(format: ImportFormat, parts: ImportPart[]): ImportPla
         throw new Error(`Invalid YAML in ${part.name}: ${(error as Error).message}`);
       }
       if (!isObject(tree)) throw new Error(`No tokens in ${part.name}: the file is not a map`);
-      outputs[`${fileName(part.name)}.json`] = tree;
+      addOutput(`${fileName(part.name)}.json`, tree);
     }
   } else if (format === 'figma-variables') {
     for (const part of parts) {
       const result = fromFigmaVariables(part.json);
       for (const [name, tree] of Object.entries(result.files)) {
-        outputs[`${fileName(name)}.json`] = tree;
+        addOutput(`${fileName(name)}.json`, tree);
       }
       for (const [name, tree] of Object.entries(result.themes)) {
-        outputs[`themes/${fileName(name)}.json`] = tree;
-        themes.push(fileName(name));
+        const theme = fileName(name);
+        addOutput(`themes/${theme}.json`, tree);
+        themes.push(theme);
       }
       warnings.push(...result.warnings);
     }
@@ -116,7 +126,7 @@ export function planImport(format: ImportFormat, parts: ImportPart[]): ImportPla
       }
       const result = fromTokensStudio(part.json, part.name);
       for (const [set, tree] of Object.entries(result.sets))
-        outputs[`${fileName(set)}.json`] = tree;
+        addOutput(`${fileName(set)}.json`, tree);
       warnings.push(...result.warnings);
     }
   }
@@ -128,7 +138,7 @@ export const planFiles = (plan: ImportPlan, target: string) =>
   Object.entries(plan.outputs).map(([path, tree]) => ({
     path,
     tokens: countTokens(tree),
-    exists: existsSync(join(target, path)),
+    exists: existsSync(insideRoot(resolve(target), path)),
   }));
 
 interface ImportConfigFile extends ProjectFileSnapshot {
@@ -193,13 +203,23 @@ async function applyImport(
   {
     outputLocked = false,
     before,
-  }: { outputLocked?: boolean; before?: TokenbookModel | Error | null } = {}
+    checkedTarget,
+  }: { outputLocked?: boolean; before?: TokenbookModel | Error | null; checkedTarget?: string } = {}
 ): Promise<{ written: string[]; skipped: string[]; changelogError?: string }> {
   const written: string[] = [];
   const skipped: string[] = [];
-  const pending = new Map<string, string>();
+  const root = resolve(target);
+  const physicalRoot = await physicalDirectory(root);
+  if (checkedTarget !== undefined && checkedTarget !== physicalRoot) {
+    throw new Error('The output folder changed during import. Try again.');
+  }
+  const pending = new Map<string, { target: string; after: string }>();
   for (const [path, tree] of Object.entries(plan.outputs)) {
-    const file = resolve(target, path);
+    const file = insideRoot(root, path);
+    const destination = join(await physicalDirectory(dirname(file)), basename(file));
+    if (outside(relative(physicalRoot, destination))) {
+      throw new Error(`The path must be inside the output folder: ${path}`);
+    }
     if (
       await lstat(file).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
@@ -208,12 +228,12 @@ async function applyImport(
       skipped.push(file);
       continue;
     }
-    pending.set(file, `${JSON.stringify(tree, null, 2)}\n`);
+    pending.set(file, { target: destination, after: `${JSON.stringify(tree, null, 2)}\n` });
   }
 
   let model: TokenbookModel | undefined;
   let verify: ((published: boolean) => Promise<void>) | undefined;
-  const changes = [...pending].map(([file, after]) => ({ file, before: null, after }));
+  const changes = [...pending].map(([file, entry]) => ({ file, before: null, ...entry }));
   const connection =
     snapshot?.after === undefined ? undefined : { ...snapshot, after: snapshot.after };
   if (!changes.length && !connection) return { written, skipped };
@@ -287,7 +307,7 @@ export function importTarget(rootDir: string, out: string): string {
   const value = (out.trim() || 'tokens').replace(/\/+$/, '');
   const target = resolve(rootDir, value);
   const inside = relative(rootDir, target);
-  if (isAbsolute(value) || inside.startsWith('..') || isAbsolute(inside) || inside === '') {
+  if (isAbsolute(value) || outside(inside) || inside === '') {
     throw new Error('The folder must be inside the project, e.g. tokens');
   }
   if (inside.split(/[\\/]/)[0] === CHANGELOG_DIR) {
@@ -345,12 +365,13 @@ function connectImportConfig(raw: Json, plan: ImportPlan, out: string) {
     added.source = true;
   }
   const themes = isObject(raw.themes) ? (raw.themes as Record<string, string[]>) : {};
-  for (const name of plan.themes) {
-    if (name in themes) continue;
-    themes[name] = [`${folder}/themes/${name}.json`];
-    added.themes.push(name);
+  added.themes = [...new Set(plan.themes)].filter((name) => !Object.hasOwn(themes, name));
+  if (added.themes.length > 0) {
+    raw.themes = {
+      ...themes,
+      ...Object.fromEntries(added.themes.map((name) => [name, [`${folder}/themes/${name}.json`]])),
+    };
   }
-  if (added.themes.length > 0) raw.themes = themes;
   return added;
 }
 
@@ -502,6 +523,13 @@ export async function runImport(
   const { rootDir } = await loadConfig(source, cwd);
   const out = (request.out ?? '').trim() || 'tokens';
   const target = importTarget(rootDir, out);
+  const [project, checkedTarget] = await Promise.all([
+    physicalDirectory(rootDir),
+    physicalDirectory(target),
+  ]);
+  if (project === checkedTarget || outside(relative(project, checkedTarget))) {
+    throw new Error('The folder must be inside the project, e.g. tokens');
+  }
 
   let parts: ImportPart[];
   if (request.from === 'figma') {
@@ -567,13 +595,19 @@ export async function runImport(
             ? `${formatJson(raw, { expand: true })}\n`
             : undefined;
         const next = await loadConfig(raw as unknown as TokenbookConfig, config.rootDir);
-        applied = await applyImport(plan, target, next, { ...snapshot, after }, { before });
+        applied = await applyImport(
+          plan,
+          target,
+          next,
+          { ...snapshot, after },
+          { before, checkedTarget }
+        );
         result.connected = added;
       } catch (error) {
         return { ...result, written: [], skipped: [], connectError: (error as Error).message };
       }
     } else {
-      applied = await applyImport(plan, target, config, snapshot, { before });
+      applied = await applyImport(plan, target, config, snapshot, { before, checkedTarget });
     }
     const { written, skipped, changelogError } = applied;
     result.written = written.map((file) => relative(rootDir, file));

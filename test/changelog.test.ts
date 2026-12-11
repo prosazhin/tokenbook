@@ -26,6 +26,35 @@ const diff = (name: string | undefined, date: string) => ({
 const tokens = { 'tokens/a.json': { space: { $type: 'dimension', 1: { $value: px(4) } } } };
 
 describe('changelog', () => {
+  it('keeps history and rules for a token named __proto__', async () => {
+    const config = await resolvedConfig({
+      'tokens/a.json': { ['__proto__']: { $type: 'dimension', $value: px(4) } },
+      'rules/__proto__.md': 'Custom gap.',
+      'tokenbook-changes/01.json': {
+        ...diff('Release', '2026-01-01'),
+        added: [
+          {
+            id: '__proto__',
+            type: 'dimension',
+            cssVar: '--__proto__',
+            values: { default: { css: '4px' } },
+          },
+        ],
+      },
+    });
+    const model = await buildModel(config);
+    assert.equal(Object.hasOwn(model.rules, '__proto__'), true);
+    assert.equal(Object.hasOwn(tokenHistory(model.changelog), '__proto__'), true);
+  });
+
+  it('exports context when a section name matches an inherited property without a rule', async () => {
+    const config = await resolvedConfig({
+      'tokens/a.json': { constructor: { $type: 'dimension', $value: px(4) } },
+    });
+    const model = await buildModel(config);
+    assert.match(contextFiles(model)['tokens.md'], /--constructor/);
+  });
+
   it('keeps stable anchors when repeated names collide across batches', async () => {
     const config = await resolvedConfig({
       ...tokens,

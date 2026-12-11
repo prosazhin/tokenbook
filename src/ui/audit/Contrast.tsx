@@ -26,7 +26,9 @@ const passes = (ratio: number | null) => ratio !== null && ratio >= NON_TEXT_MIN
 
 /** Границы, иконки и фокус: образец в натуральную величину и шкала 1 → 7 с засечкой порога 3:1. */
 export const NonTextBlock = ({ data, model, a, link }: AuditProps & { data: NonTextAudit }) => {
-  const modes = model.modes.filter((mode) => data.items.some((item) => item.modes[mode]));
+  const modes = model.modes.filter((mode) =>
+    data.items.some((item) => Object.hasOwn(item.modes, mode))
+  );
   return (
     <div className='tb:flex tb:flex-col tb:gap-y-12'>
       <ModeGroup
@@ -36,7 +38,9 @@ export const NonTextBlock = ({ data, model, a, link }: AuditProps & { data: NonT
         {modes.map((mode) => {
           const items = data.items
             .flatMap((item) =>
-              item.modes[mode] ? [{ id: item.id, strict: item.strict, ...item.modes[mode] }] : []
+              Object.hasOwn(item.modes, mode)
+                ? [{ id: item.id, strict: item.strict, ...item.modes[mode] }]
+                : []
             )
             .sort(
               (x, y) =>
@@ -129,7 +133,7 @@ const ApcaRow = ({
   link,
 }: AuditProps & { pair: ApcaPair; mode: string; data: ApcaAudit }) => {
   const result = pair.results[mode];
-  if (!result) return null;
+  if (!Object.hasOwn(pair.results, mode)) return null;
   const tier = APCA_USES.find((item) => item.use === result.use);
   const fit = tier ? data.fontSizes.filter((size) => size >= tier.minSize).length : 0;
   const wcagLevel = result.ratio !== null && result.ratio >= 4.5 ? 'ok' : 'warning';
@@ -214,7 +218,9 @@ const ApcaRow = ({
 
 /** WCAG и APCA рядом: две шкалы, засечки порогов и размеры шрифта, для которых пара годится. */
 export const ApcaBlock = ({ data, model, a, link }: AuditProps & { data: ApcaAudit }) => {
-  const modes = model.modes.filter((mode) => data.pairs.some((pair) => pair.results[mode]));
+  const modes = model.modes.filter((mode) =>
+    data.pairs.some((pair) => Object.hasOwn(pair.results, mode))
+  );
   return (
     <div className='tb:flex tb:flex-col tb:gap-y-12'>
       <ModeGroup
@@ -263,7 +269,9 @@ export const TextBlock = ({
   a,
   link,
 }: AuditProps & { data: Pick<TextAudit, 'pairs'> }) => {
-  const modes = model.modes.filter((mode) => data.pairs.some((pair) => pair.results[mode]));
+  const modes = model.modes.filter((mode) =>
+    data.pairs.some((pair) => Object.hasOwn(pair.results, mode))
+  );
   return (
     <div className='tb:flex tb:flex-col tb:gap-y-12'>
       <ModeGroup
@@ -273,7 +281,7 @@ export const TextBlock = ({
         {modes.map((mode) => {
           const items = data.pairs
             .flatMap((pair: ContrastPair) =>
-              pair.results[mode] ? [{ pair, result: pair.results[mode] }] : []
+              Object.hasOwn(pair.results, mode) ? [{ pair, result: pair.results[mode] }] : []
             )
             .sort((x, y) => (x.result.ratio ?? 99) - (y.result.ratio ?? 99));
           return (

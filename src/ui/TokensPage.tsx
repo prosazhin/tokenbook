@@ -44,13 +44,12 @@ const SectionBlock = ({
   const View = VIEWS[section.view] ?? VIEWS.table;
   // Находки по токенам раздела: по списку на токен, как ждёт сводка.
   const own = section.groups.flatMap(allTokens).flatMap((token) => {
-    const list = findings[token.id];
-    return list ? [list] : [];
+    return Object.hasOwn(findings, token.id) ? [findings[token.id]] : [];
   });
   // Правила раздела и его корневых групп (`color`, `font`) — под заголовком; в режиме правки у раздела
   // без правила рядом с заголовком есть кнопка «Добавить».
   const rules = [...new Set([section.id, ...section.groups.map((group) => group.id)])].filter(
-    (key) => model.rules[key]
+    (key) => Object.hasOwn(model.rules, key)
   );
   return (
     <section
@@ -117,7 +116,7 @@ export function tokenCardData(
 ): TokenCardData {
   const rules = Object.fromEntries(
     [...new Set(tokens.flatMap((token) => ruleKeysFor(token.path).slice(1)))]
-      .filter((key) => model.rules[key])
+      .filter((key) => Object.hasOwn(model.rules, key))
       .map((key) => [key, renderRule(model.rules[key], model, route, links)])
   );
   const withChangelog = model.changelog.length > 0 && (model.publish.changelog || model.preview);

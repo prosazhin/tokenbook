@@ -42,6 +42,9 @@ describe('mcp', () => {
     const load = async () => model;
     const notification = { jsonrpc: '2.0', method: 'notifications/initialized' };
     assert.deepEqual(await handleMcpHttp(load, notification), { status: 202 });
+    assert.deepEqual(await handleMcpHttp(load, { jsonrpc: '2.0', method: 'ping' }), {
+      status: 202,
+    });
     assert.deepEqual(
       await handleMcpHttp(load, [notification, { jsonrpc: '2.0', id: 0, method: 'ping' }]),
       {
@@ -73,6 +76,24 @@ describe('mcp', () => {
     assert.ok(Array.isArray(first.body) && first.body.length === batch.length);
     assert.deepEqual(await handleMcpHttp(load, batch), first);
     assert.equal(reads, 2);
+  });
+
+  it('rejects invalid envelopes and still handles valid messages in mixed batches', async () => {
+    const load = async () => model;
+    const invalid = {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Invalid Request' },
+    };
+    assert.deepEqual(await handleMcpHttp(load, {}), { status: 400, body: invalid });
+    assert.deepEqual(await handleMcpHttp(load, [null, { jsonrpc: '2.0', id: 1, method: 'ping' }]), {
+      status: 200,
+      body: [invalid, { jsonrpc: '2.0', id: 1, result: {} }],
+    });
+    assert.deepEqual(await handleMcpHttp(load, { jsonrpc: '2.0', id: {}, method: 'ping' }), {
+      status: 400,
+      body: invalid,
+    });
   });
 
   it('speaks the protocol basics', async () => {

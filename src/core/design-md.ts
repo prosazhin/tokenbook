@@ -126,7 +126,7 @@ export function designMd(model: TokenbookModel): string {
       const value = token.modes[mode];
       const baseline = token.modes[base];
       if (
-        !value ||
+        !Object.hasOwn(token.modes, mode) ||
         (mode !== base &&
           value.css === baseline?.css &&
           JSON.stringify(value.fields) === JSON.stringify(baseline?.fields))
@@ -260,7 +260,7 @@ export function designMd(model: TokenbookModel): string {
           (token) =>
             token === primary ||
             token.references.length ||
-            !token.modes[base] ||
+            !Object.hasOwn(token.modes, base) ||
             Object.values(token.modes).some((value) => value.css.startsWith('color('))
         )
       ),

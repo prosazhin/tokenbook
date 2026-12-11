@@ -93,11 +93,7 @@ export const varName = cssVarLabel;
 /** Первое значение токена — для токенов без тем и для превью. */
 export const firstValue = (token: TokenModel) => Object.values(token.modes)[0];
 
-const DEFAULT_SURFACES: Record<string, string> = { light: '#ffffff', dark: '#0f172a' };
-
-/** Фон, на котором показываются цвета темы. */
-export const surfaceFor = (mode: string, surfaces: Record<string, string>) =>
-  surfaces[mode] ?? DEFAULT_SURFACES[mode] ?? (/dark|night/i.test(mode) ? '#0f172a' : '#ffffff');
+export { surfaceFor } from '../core/contrast.ts';
 
 /** Цвет подписи поверх образца цвета: белый или тёмный — тот, у кого контраст выше (порог яркости ≈ 0,2). */
 export const textOn = (css: string): 'dark' | 'light' => {

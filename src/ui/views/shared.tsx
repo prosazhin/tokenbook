@@ -361,7 +361,12 @@ export const TokenTable = ({
                 </Link>
               </td>
               {modes.map((mode) => {
-                const value = mode ? token.modes[mode] : firstValue(token);
+                const value =
+                  mode === null
+                    ? firstValue(token)
+                    : Object.hasOwn(token.modes, mode)
+                      ? token.modes[mode]
+                      : undefined;
                 return (
                   <td
                     key={mode ?? 'value'}

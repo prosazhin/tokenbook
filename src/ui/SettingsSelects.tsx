@@ -85,11 +85,11 @@ const SettingsSelects = ({
     const lang = url.searchParams.get('lang');
     if (lang === null) return;
     const target = lang !== locale ? locales.find((option) => option.id === lang) : undefined;
+    url.searchParams.delete('lang');
     if (target) {
-      router.replace(`${target.href}${url.hash}`);
+      router.replace(`${target.href}${url.search}${url.hash}`);
       return;
     }
-    url.searchParams.delete('lang');
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
   }, [locale, locales, router]);
 

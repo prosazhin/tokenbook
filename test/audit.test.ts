@@ -132,6 +132,23 @@ describe('audit checks', async () => {
   const model = await modelFrom(FILES, { contrast: CONTRAST });
   const audit = auditTokens(model);
 
+  it('keeps audit results for theme names that overlap with object properties', async () => {
+    const themed = await modelFrom(
+      { ...FILES, 'theme.json': {} },
+      {
+        themes: { constructor: ['theme.json'], ['__proto__']: ['theme.json'] },
+        contrast: CONTRAST,
+      }
+    );
+    const report = auditTokens(themed);
+    for (const mode of themed.modes) {
+      assert.equal(Object.hasOwn(report.apca?.pairs[0].results ?? {}, mode), true);
+      assert.equal(Object.hasOwn(report.nonText?.items[0].modes ?? {}, mode), true);
+      assert.equal(Object.hasOwn(report.cvd?.pairs[0].modes ?? {}, mode), true);
+      assert.equal(Object.hasOwn(report.scale?.scales[0].colors ?? {}, mode), true);
+    }
+  });
+
   it('flags borders weaker than 3:1 and skips decorative ones', () => {
     const { nonText } = audit;
     assert.ok(nonText);

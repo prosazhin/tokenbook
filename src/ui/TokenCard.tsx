@@ -323,15 +323,18 @@ const TokenCard = ({ token, context }: { token: TokenModel; context: CardContext
       <span className='tb:text-text-secondary'>—</span>
     );
 
-  const modes = token.themed ? context.modes.filter((mode) => token.modes[mode]) : [null];
+  const modes = token.themed
+    ? context.modes.filter((mode) => Object.hasOwn(token.modes, mode))
+    : [null];
   const usage = copyText(token);
   // Правила групп токена (кроме корневой — она на странице раздела) и самого токена;
   // в режиме правки у токена без правила есть кнопка «Добавить».
   const rules = ruleKeysFor(token.path)
     .slice(1)
-    .filter((key) => context.rules[key]);
+    .filter((key) => Object.hasOwn(context.rules, key));
   // Кнопка «Добавить правило» — справа от заголовка «Правила», пока у токена нет своего правила.
-  const addRule = process.env.TOKENBOOK_BUILD !== '1' && Boolean(edit) && !context.rules[token.id];
+  const addRule =
+    process.env.TOKENBOOK_BUILD !== '1' && Boolean(edit) && !Object.hasOwn(context.rules, token.id);
 
   return (
     <article className='tb:flex tb:flex-col tb:gap-y-32'>
@@ -483,7 +486,7 @@ const TokenCard = ({ token, context }: { token: TokenModel; context: CardContext
             {t.guidelines}
           </TitleRow>
           {rules.map((key) => {
-            const plate = context.rules[key] ? (
+            const plate = Object.hasOwn(context.rules, key) ? (
               <div className='tb-rule'>
                 <div
                   className='tb-prose'
@@ -513,7 +516,7 @@ const TokenCard = ({ token, context }: { token: TokenModel; context: CardContext
         <section>
           <Title>{text.audit.findings.title}</Title>
           <TokenChecks
-            findings={context.findings[token.id]}
+            findings={Object.hasOwn(context.findings, token.id) ? context.findings[token.id] : []}
             auditHref={context.auditHref}
           />
         </section>

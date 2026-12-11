@@ -128,10 +128,12 @@ export function fromFigmaVariables(input: Json): {
     return undefined;
   };
 
-  const files: Record<string, Json> = {};
-  const themes: Record<string, Json> = {};
+  const files = new Map<string, Json>();
+  const themes = new Map<string, Json>();
   for (const variable of variables) {
-    const collection = collections[variable.variableCollectionId];
+    const collection = Object.hasOwn(collections, variable.variableCollectionId)
+      ? collections[variable.variableCollectionId]
+      : undefined;
     const type = typeOf(variable);
     if (!collection || !type) {
       warnings.push(
@@ -165,13 +167,18 @@ export function fromFigmaVariables(input: Json): {
       else put(node, last, token);
     };
     const file = slug(collection.name) || 'variables';
-    place((files[file] ??= {}), collection.defaultModeId);
+    const base = files.get(file) ?? {};
+    files.set(file, base);
+    place(base, collection.defaultModeId);
     if (collection.modes.length > 1) {
       for (const mode of collection.modes) {
-        place((themes[slug(mode.name) || slug(mode.modeId) || 'mode'] ??= {}), mode.modeId);
+        const name = slug(mode.name) || slug(mode.modeId) || 'mode';
+        const theme = themes.get(name) ?? {};
+        themes.set(name, theme);
+        place(theme, mode.modeId);
       }
     }
   }
 
-  return { files, themes, warnings };
+  return { files: Object.fromEntries(files), themes: Object.fromEntries(themes), warnings };
 }

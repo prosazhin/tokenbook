@@ -37,6 +37,21 @@ describe('contrast math', () => {
     ]);
   });
 
+  it('accepts percentage RGB channels and rejects malformed RGB and alpha values', () => {
+    assert.deepEqual(parseColor('rgb(100% 0% 50% / 25%)'), [255, 0, 127.5, 0.25]);
+    assert.equal(contrastRatio('rgb(0%, 0%, 0%)', '#fff'), 21);
+    assert.equal(contrastRatio('rgb(. 0 0)', '#fff'), null);
+    assert.equal(contrastRatio('rgb(0 0 0 0.5)', '#fff'), null);
+    assert.equal(contrastRatio('oklab(0.5 0 0 / invalid)', '#fff'), null);
+  });
+
+  it('reads hue angles with units and alpha in legacy HSL syntax', () => {
+    assert.deepEqual(parseColor('hsl(0.5turn 100% 50%)'), [0, 255, 255, 1]);
+    assert.deepEqual(parseColor('hsla(200grad, 100%, 50%, 0.3)'), [0, 255, 255, 0.3]);
+    assert.deepEqual(parseColor('oklch(0.5 0.1 0.5turn)'), parseColor('oklch(0.5 0.1 180)'));
+    assert.equal(parseColor('hsl(1invalid 100% 50%)'), null);
+  });
+
   it('matches WCAG reference values', () => {
     assert.equal(relativeLuminance([255, 255, 255]), 1);
     assert.equal(contrastRatio('#000000', '#ffffff'), 21);

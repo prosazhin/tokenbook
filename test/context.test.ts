@@ -16,7 +16,7 @@ import { buildModel, loadTokenbook } from '../src/core/load.ts';
 import { cssFile } from '../src/core/css.ts';
 import { allTokens } from '../src/core/tree.ts';
 import { cssUsage, cssVarLabel } from '../src/core/usage.ts';
-import { cli, modelFrom, px, resolvedConfig, srgb } from './helpers.ts';
+import { cli, fixture, modelFrom, px, resolvedConfig, srgb } from './helpers.ts';
 
 const files = {
   'tokens/a.json': {
@@ -267,6 +267,17 @@ describe('context files', () => {
 });
 
 describe('cli context', () => {
+  it('uses the configured context directory when --out is absent', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['tokens/*.json'], context: { dir: 'ai-context' } },
+      'tokens/a.json': { space: { $type: 'dimension', $value: px(4) } },
+    });
+    const result = cli('context', '--config', join(dir, 'tokenbook.config.json'));
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(existsSync(join(dir, 'ai-context/tokens.json')));
+    assert.match(result.stdout, /ai-context/);
+  });
+
   it('writes all enabled files without Next.js', () => {
     const out = join(mkdtempSync(join(tmpdir(), 'tokenbook-ctx-')), 'out');
     const result = cli(

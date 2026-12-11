@@ -401,6 +401,68 @@ describe('sections', () => {
     assert.equal(model.sections[1].title, 'Цвета');
     assert.equal(model.sections.find((s) => s.id === 'misc')?.view, 'scale');
   });
+
+  it('keeps a nested group token inside its configured section', async () => {
+    const model = await modelFrom(
+      {
+        'tokens/a.json': {
+          color: {
+            $type: 'color',
+            text: { $root: { $value: '#111' }, muted: { $value: '#666' } },
+          },
+        },
+      },
+      { sections: [{ id: 'text', tokens: ['color.text'] }] }
+    );
+    assert.deepEqual(
+      model.sections.map(({ id }) => id),
+      ['text']
+    );
+    assert.deepEqual(
+      tokensOf(model).map(({ id }) => id),
+      ['color.text', 'color.text.muted']
+    );
+  });
+
+  it('does not reintroduce a hidden subgroup through an automatic parent section', async () => {
+    const model = await modelFrom(
+      {
+        'tokens/a.json': {
+          color: {
+            $type: 'color',
+            palette: { $root: { $value: '#111' }, ink: { $value: '#000' } },
+            text: { $value: '#333' },
+          },
+        },
+      },
+      { sections: [{ id: 'palette', tokens: ['color.palette'], hidden: true }] }
+    );
+    assert.deepEqual(
+      model.sections.map(({ id }) => id),
+      ['color']
+    );
+    assert.deepEqual(
+      tokensOf(model).map(({ id }) => id),
+      ['color.text']
+    );
+  });
+
+  it('gives an automatic section a distinct anchor when its name is already in use', async () => {
+    const model = await modelFrom(
+      {
+        'tokens/a.json': {
+          gap: { $type: 'dimension', $value: px(4) },
+          'gap-2': { $type: 'dimension', $value: px(8) },
+          opacity: { $type: 'number', $value: 0.5 },
+        },
+      },
+      { sections: [{ id: 'gap', tokens: ['opacity'] }] }
+    );
+    assert.deepEqual(
+      model.sections.map(({ id }) => id),
+      ['gap', 'gap-3', 'gap-2']
+    );
+  });
 });
 
 describe('example', () => {

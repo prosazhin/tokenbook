@@ -33,7 +33,7 @@ const PairRow = ({
   const result = pair.modes[mode];
   const left = data.families.find((family) => family.id === pair.a)?.modes[mode];
   const right = data.families.find((family) => family.id === pair.b)?.modes[mode];
-  if (!result || !left || !right) return null;
+  if (!Object.hasOwn(pair.modes, mode) || !left?.views || !right?.views) return null;
   const distance = result.distances[result.worst];
   // Словами — то же, что на метке: «почти не отличить» только при частых формах дальтонизма (`merges`),
   // при редкой тританопии та же близость — «отличить трудно».
@@ -81,7 +81,9 @@ const PairRow = ({
 
 /** Каждый статус в четырёх видах и пары: как выглядят рядом при худшей форме дальтонизма. */
 export const CvdBlock = ({ data, model, a, link }: AuditProps & { data: CvdAudit }) => {
-  const modes = model.modes.filter((mode) => data.families.some((family) => family.modes[mode]));
+  const modes = model.modes.filter((mode) =>
+    data.families.some((family) => Object.hasOwn(family.modes, mode))
+  );
   return (
     <div className='tb:flex tb:flex-col tb:gap-y-12'>
       <ModeGroup
@@ -110,7 +112,7 @@ export const CvdBlock = ({ data, model, a, link }: AuditProps & { data: CvdAudit
               ))}
               {data.families.map((family) => {
                 const item = family.modes[mode];
-                if (!item) return null;
+                if (!Object.hasOwn(family.modes, mode)) return null;
                 return (
                   <div
                     key={family.id}
@@ -199,7 +201,9 @@ const CohortChart = ({
   };
   const rows = cohort.scales.flatMap((id) => {
     const scale = scales.find((item) => item.id === id);
-    return scale?.lightness[mode] ? [{ scale, lightness: scale.lightness[mode] }] : [];
+    return scale && Object.hasOwn(scale.lightness, mode)
+      ? [{ scale, lightness: scale.lightness[mode] }]
+      : [];
   });
   return (
     <figure className='tb:flex tb:flex-col tb:gap-y-12'>

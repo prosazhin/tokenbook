@@ -205,11 +205,12 @@ if (needsConfig) {
 const workRoot = join(cwd, '.tokenbook', command);
 const basePath = (args['base-path'] ?? config.basePath ?? '').replace(/\/+$/, '');
 const outDir = resolve(args.out ? cwd : configDir, args.out ?? config.output ?? 'tokenbook-static');
+const outside = (path) => path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path);
 
 /** Путь для сообщений: относительный внутри cwd, иначе абсолютный. */
 const shown = (path) => {
   const rel = relative(cwd, path);
-  return rel === '' ? '.' : rel.startsWith('..') ? path : rel;
+  return rel === '' ? '.' : outside(rel) ? path : rel;
 };
 
 const toImport = (from, file) => {
@@ -395,11 +396,15 @@ async function serve({ host, port, staticDir, mcp }) {
 
   const handleMcp = async (request, response) => {
     const limit = 1024 * 1024;
-    let raw = '';
+    const chunks = [];
+    let bytes = 0;
     try {
-      for await (const chunk of request) {
-        raw += chunk;
-        if (raw.length > limit) return response.writeHead(413, cors).end();
+      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+        bytes += chunk.length;
+        if (bytes > limit) {
+          return response.writeHead(413, { ...cors, connection: 'close' }).end();
+        }
+        chunks.push(chunk);
       }
     } catch {
       // Клиент оборвал запрос на середине тела: отвечать некому.
@@ -407,7 +412,7 @@ async function serve({ host, port, staticDir, mcp }) {
     }
     let body;
     try {
-      body = JSON.parse(raw);
+      body = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'));
     } catch {
       return json(response, 400, {
         jsonrpc: '2.0',
@@ -436,7 +441,9 @@ async function serve({ host, port, staticDir, mcp }) {
       return response.writeHead(400).end('Invalid path');
     }
     if (path.includes('\0')) return response.writeHead(400).end('Invalid path');
-    if (basePath && path.startsWith(basePath)) path = path.slice(basePath.length) || '/';
+    if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) {
+      path = path.slice(basePath.length) || '/';
+    }
     let root;
     try {
       root = realpathSync(staticDir);
@@ -744,7 +751,7 @@ function gitSnapshot(ref) {
   // git отдаёт корень без симлинков (/private/var на macOS) — сравниваем реальные пути.
   const inRepo = relative(root, realpathSync(configPath));
   const file = join(dir, inRepo);
-  if (inRepo.startsWith('..') || !existsSync(file)) {
+  if (outside(inRepo) || !existsSync(file)) {
     rmSync(dir, { recursive: true, force: true });
     fail(`${inRepo} does not exist at ${ref}. Check the ref or the --config path`);
   }
@@ -802,12 +809,12 @@ if (command === 'diff') {
 
 if (command === 'context') {
   const core = await loadCore();
-  await core
-    .writeContext(configPath, { out: outDir })
+  const { dir, files } = await core
+    .writeContext(configPath, { out: args.out ? outDir : undefined })
     .catch((error) => fail(error.message.replace(/^\[tokenbook\] /, '')));
-  const written = core.CONTEXT_FILES.filter((file) => config.context?.files?.[file] !== false);
+  const written = files.map(({ file }) => file);
   console.log(
-    `[tokenbook] ${written.join(', ') || 'no files: all of them are switched off in the config'} → ${shown(outDir)}`
+    `[tokenbook] ${written.join(', ') || 'no files: all of them are switched off in the config'} → ${shown(resolve(configDir, dir))}`
   );
   process.exit(0);
 }
@@ -1086,10 +1093,7 @@ if (command === 'build') {
   const { CHANGELOG_DIR, CONTEXT_FILES } = await loadCore();
   // rmSync ниже стирает папку целиком — нельзя, чтобы это был проект или его родитель.
   // Проверяем до сборки, чтобы не ждать Next впустую.
-  const inside = (parent, child) => {
-    const path = relative(parent, child);
-    return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
-  };
+  const inside = (parent, child) => !outside(relative(parent, child));
   const assertOutputSafe = (currentConfig) => {
     // Как при чтении проекта, исключения действуют только внутри своего набора шаблонов.
     const sources = [

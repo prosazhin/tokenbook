@@ -369,7 +369,7 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
   const tokens = model.sections.flatMap((section) => section.groups.flatMap(allTokens));
   const [baseMode] = model.modes;
   const themeStats = model.modes.map((mode) => {
-    const inMode = tokens.filter((token) => token.modes[mode]);
+    const inMode = tokens.filter((token) => Object.hasOwn(token.modes, mode));
     const changed = inMode.filter(
       (token) => mode !== baseMode && token.modes[mode]?.css !== token.modes[baseMode]?.css
     );

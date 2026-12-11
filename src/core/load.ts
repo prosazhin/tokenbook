@@ -83,7 +83,8 @@ const toModeValue = ({ value, type, aliases }: Resolved, definition: unknown): M
 function buildGroup(
   path: string[],
   tokens: TokenModel[],
-  descriptions: Map<string, string>
+  descriptions: Map<string, string>,
+  groupTokens: Set<string>
 ): GroupModel {
   const depth = path.length;
   const group: GroupModel = {
@@ -96,8 +97,8 @@ function buildGroup(
   };
   const children = new Map<string, TokenModel[]>();
   for (const token of tokens) {
-    // `<= depth`: токен верхнего уровня без группы (`{ "x": { "$value": … } }`) — в свою же группу.
-    if (token.path.length <= depth + 1) {
+    // У $root путь совпадает с группой. У обычных токенов имя добавляет сегмент.
+    if (token.path.length <= depth + (groupTokens.has(token.id) ? 0 : 1)) {
       group.tokens.push(token);
     } else {
       const key = token.path[depth];
@@ -107,7 +108,7 @@ function buildGroup(
     }
   }
   for (const [key, list] of children) {
-    group.groups.push(buildGroup([...path, key], list, descriptions));
+    group.groups.push(buildGroup([...path, key], list, descriptions, groupTokens));
   }
   return group;
 }
@@ -215,8 +216,12 @@ async function buildModelFromFiles(
   const order = new Map<string, RawToken | undefined>(
     [...flatten(orderTree ?? {}).keys()].map((id) => [id, undefined])
   );
+  const groupTokens = new Set<string>();
   for (const { tokens } of documents.values()) {
-    for (const [id, raw] of tokens) order.set(id, raw);
+    for (const [id, raw] of tokens) {
+      if (raw.root) groupTokens.add(id);
+      order.set(id, raw);
+    }
   }
   const tokens: TokenModel[] = [];
   for (const raw of order.values()) {
@@ -251,7 +256,11 @@ async function buildModelFromFiles(
       ...(raw.deprecated ? { deprecated: raw.deprecated } : {}),
       cssVar: `--${raw.path.join('-')}`,
       code: codeNames({ id: raw.id, path: raw.path, type }, config.code ?? []),
-      themed: modes.length > 1 && (themedIds.has(raw.id) || cssValues.size > 1),
+      themed:
+        modes.length > 1 &&
+        (themedIds.has(raw.id) ||
+          cssValues.size > 1 ||
+          Object.keys(modeValues).length < modes.length),
       modes: modeValues,
       references: [...references],
       referencedBy: [],
@@ -271,7 +280,7 @@ async function buildModelFromFiles(
     else topLevel.set(key, [token]);
   }
   const groups = new Map(
-    [...topLevel].map(([key, list]) => [key, buildGroup([key], list, descriptions)])
+    [...topLevel].map(([key, list]) => [key, buildGroup([key], list, descriptions, groupTokens)])
   );
 
   // Группы по id (`core.color`): раздел можно собрать и из вложенной группы, не только из верхней.
@@ -292,19 +301,45 @@ async function buildModelFromFiles(
       section.tokens.every((item) => typeof item === 'string')
   );
   const covered = new Set(sectionConfigs.flatMap((section) => section.tokens));
-  for (const group of groups.values()) {
-    if (covered.has(group.id)) continue;
-    // Часть «обёртки» уже в конфиге (например, скрыта в настройках): второй раз её не добавляем.
-    sectionConfigs.push(
-      ...autoSections(group).filter((section) => !section.tokens.some((id) => covered.has(id)))
-    );
+  const explicitCount = sectionConfigs.length;
+  const sectionIds = new Set(sectionConfigs.map(({ id }) => id));
+  // Группы, уже указанные в конфиге, второй раз не добавляем.
+  const automatic = [...groups.values()]
+    .filter((group) => !covered.has(group.id))
+    .flatMap((group) => autoSections(group))
+    .filter((section) => !section.tokens.some((id) => covered.has(id)));
+  const automaticIds = new Set(automatic.map(({ id }) => id));
+  for (const section of automatic) {
+    let id = section.id;
+    if (sectionIds.has(id)) {
+      let suffix = 2;
+      do {
+        id = `${section.id}-${suffix++}`;
+      } while (sectionIds.has(id) || automaticIds.has(id));
+    }
+    sectionIds.add(id);
+    sectionConfigs.push({ ...section, id });
   }
 
   const sections: SectionModel[] = sectionConfigs
-    .map((section) => {
+    .map((section, index) => {
       const sectionGroups = section.tokens
         .map((key) => groupsById.get(key))
-        .filter((group): group is GroupModel => Boolean(group));
+        .filter((group): group is GroupModel => Boolean(group))
+        .map((group) => {
+          if ((index < explicitCount && section.automatic !== true) || !covered.size) return group;
+          const tokens = allTokens(group);
+          const remaining = tokens.filter(
+            ({ path }) =>
+              !path.some((_, depth) => {
+                const id = path.slice(0, depth + 1).join('.');
+                return id !== group.id && covered.has(id);
+              })
+          );
+          return remaining.length === tokens.length
+            ? group
+            : buildGroup(group.path, remaining, descriptions, groupTokens);
+        });
       // Имя и вид определяет последний сегмент пути: `core.radius` — это «radius».
       const firstKey = section.tokens[0].split('.').at(-1)!;
       return {
@@ -319,13 +354,14 @@ async function buildModelFromFiles(
     })
     .filter((section) => section.count > 0 && (preview || !section.hidden));
 
-  const surfaces: Record<string, string> = {};
+  const surfaces = new Map<string, string>();
   for (const [mode, ref] of Object.entries(config.themeSurface ?? {})) {
     if (typeof ref !== 'string') continue;
     const id = configTokenReference(ref);
     const token = tokens.find((item) => item.id === id);
-    surfaces[mode] = token?.modes[mode]?.css ?? ref;
+    surfaces.set(mode, token?.modes[mode]?.css ?? ref);
   }
+  const themeSurfaces = Object.fromEntries(surfaces);
 
   const publish = {
     rules: config.publish?.rules !== false,
@@ -380,11 +416,11 @@ async function buildModelFromFiles(
       ]),
     ],
     modes,
-    surfaces,
+    surfaces: themeSurfaces,
     sections,
     links: (config.links ?? []).filter((link) => !link.hidden),
     versions: config.versions ?? [],
-    contrast: computeContrast(tokens, modes, surfaces, config),
+    contrast: computeContrast(tokens, modes, themeSurfaces, config),
     rules: unpublished(publish.rules) ? {} : await loadRules(config),
     code: config.code ?? [],
     pages: await loadPages(config),

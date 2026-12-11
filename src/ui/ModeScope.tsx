@@ -60,7 +60,7 @@ export const ModeSurface = ({ surfaces }: { surfaces: Record<string, string> }) 
     <span
       aria-hidden
       className='tb:pointer-events-none tb:absolute tb:-inset-12 tb:rounded-24 tb:transition-[background-color] tb:duration-300'
-      style={{ background: mode ? surfaces[mode] : undefined }}
+      style={{ background: mode && Object.hasOwn(surfaces, mode) ? surfaces[mode] : undefined }}
     />
   );
 };

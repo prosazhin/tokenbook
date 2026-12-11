@@ -11,7 +11,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { FileSystemAdapter } from 'tinyglobby';
 import { changelogFiles } from './changelog.ts';
 import { tokenSourceFiles } from './token-sources.ts';
@@ -19,6 +19,7 @@ import { pageFiles } from './pages.ts';
 import { ruleFiles } from './rules.ts';
 import type { ResolvedConfig } from './types.ts';
 import { lockedProjectRoot } from './project-lock.ts';
+import { outside } from './project-paths.ts';
 import {
   fileFingerprint,
   fileInfo,
@@ -32,7 +33,7 @@ import {
   type RecoveryEntry,
 } from './project-recovery.ts';
 
-async function physicalDirectory(path: string): Promise<string> {
+export async function physicalDirectory(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {
@@ -268,9 +269,13 @@ async function readProjectFile(
 
 export async function planProjectChange<Contents extends string | Buffer = string>(
   file: string,
-  after: Contents | null
+  after: Contents | null,
+  within?: string
 ): Promise<ProjectFileChange<Contents>> {
   const target = await physicalFile(file, after !== null);
+  if (within !== undefined && outside(relative(await physicalDirectory(within), target))) {
+    throw new Error(`The path must be inside the config folder: ${file}`);
+  }
   return {
     file,
     target,

@@ -25,7 +25,12 @@ import {
 } from '../src/core/json-edit.ts';
 import { generateFile } from '../src/core/css.ts';
 import { buildModel, loadTokenbook } from '../src/core/load.ts';
-import { saveLogo, writeContext, writeGenerated } from '../src/core/project-assets.ts';
+import {
+  saveLogo,
+  saveTranslation,
+  writeContext,
+  writeGenerated,
+} from '../src/core/project-assets.ts';
 import { loadConfig } from '../src/core/token-sources.ts';
 import {
   patchSettings,
@@ -326,7 +331,7 @@ describe('token editing', () => {
     assert.equal((await readToken(source, 'sizes.large', 'dimension')).deprecated, '');
   });
 
-  it('rejects a flat rename that would hide the contents of another group', async () => {
+  it('keeps the contents of an existing group when renaming a flat token to its name', async () => {
     const dir = await fixture({
       'tokenbook.config.json': { source: ['tokens.json'], nameSeparator: '-' },
       'tokens.json': {
@@ -335,13 +340,12 @@ describe('token editing', () => {
       },
     });
     const source = join(dir, 'tokenbook.config.json');
-    const before = read(dir, 'tokens.json');
-    await assert.rejects(
-      updateToken(source, 'group.old', 'number', { name: 'next' }),
-      /would remove group\.next\.child from default/
+    await updateToken(source, 'group.old', 'number', { name: 'next' });
+    const model = await buildModel(await loadConfig(source));
+    const values = Object.fromEntries(
+      modelTokens(model).map(({ token }) => [token.id, token.modes.default.css])
     );
-    assert.equal(read(dir, 'tokens.json'), before);
-    assert.equal(existsSync(join(dir, 'tokenbook-changes')), false);
+    assert.deepEqual(values, { 'group.next': '1', 'group.next.child': '5' });
   });
 
   it('rejects a rename that would remove a token only in one theme', async () => {
@@ -1186,6 +1190,25 @@ describe('token editing', () => {
     assert.equal(next['button-primary-text'].$value, '{button-primary-fill}');
   });
 
+  it('edits a flat token that also becomes a group', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['tokens.json'], nameSeparator: '-' },
+      'tokens.json': {
+        'button-gap': { $type: 'dimension', $value: '8px' },
+        'button-gap-small': { $type: 'dimension', $value: '4px' },
+        alias: { $ref: '#/button-gap' },
+      },
+    });
+    const source = join(dir, 'tokenbook.config.json');
+    const token = await readToken(source, 'button.gap', 'dimension');
+    await updateToken(source, 'button.gap', 'dimension', {
+      revision: token.revision,
+      values: { 'tokens.json': '12px' },
+    });
+    assert.equal(JSON.parse(read(dir, 'tokens.json'))['button-gap'].$value, '12px');
+    assert.equal((await readToken(source, 'alias', 'dimension')).sources[0].input.json, true);
+  });
+
   it('edits Style Dictionary files in their own format', async () => {
     const legacy = `{
   "color": {
@@ -1791,6 +1814,26 @@ describe('token creation and deletion', () => {
 });
 
 describe('settings', () => {
+  it('keeps valid theme names that overlap with object properties when saving settings', async () => {
+    const dir = await fixture(files);
+    const source = join(dir, 'tokenbook.config.json');
+    await patchSettings(source, {
+      themes: [
+        { name: 'constructor', files: ['tokens/a.json'], surface: '' },
+        { name: '__proto__', files: ['tokens/a.json'], surface: '#eee' },
+      ],
+    });
+    const settings = await readSettings(source);
+    assert.deepEqual(
+      settings.themes.map(({ name, surface }) => [name, surface]),
+      [
+        ['constructor', ''],
+        ['__proto__', '#eee'],
+      ]
+    );
+    assert.equal((await loadTokenbook(source)).surfaces['__proto__'], '#eee');
+  });
+
   it('rejects a stale form after a settings patch and returns the saved form for the next edit', async () => {
     const dir = await fixture(files);
     const source = join(dir, 'tokenbook.config.json');
@@ -1921,6 +1964,31 @@ describe('settings', () => {
     assert.equal(JSON.parse(read(dir, 'tokenbook.config.json')).sections, undefined);
   });
 
+  it('keeps a hidden subgroup private after saving visibility for another section', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        source: ['tokens.json'],
+        sections: [{ id: 'private', tokens: ['color.private'], hidden: true }],
+      },
+      'tokens.json': {
+        color: {
+          $type: 'color',
+          private: { value: { $value: '#111' } },
+          text: { $value: '#222' },
+        },
+        space: { $type: 'dimension', $value: '8px' },
+      },
+    });
+    const source = join(dir, 'tokenbook.config.json');
+    const published = async () =>
+      modelTokens(await loadTokenbook(source)).map(({ token }) => token.id);
+    assert.deepEqual(await published(), ['color.text', 'space']);
+    await writeSettings(source, { ...(await readSettings(source)), hidden: ['private', 'space'] });
+    assert.deepEqual(await published(), ['color.text']);
+    await writeSettings(source, { ...(await readSettings(source)), hidden: ['private'] });
+    assert.deepEqual(await published(), ['color.text', 'space']);
+  });
+
   it('writes only what changed and builds the site from it', async () => {
     const dir = await fixture(files);
     const file = join(dir, 'tokenbook.config.json');
@@ -2013,6 +2081,54 @@ describe('settings', () => {
 });
 
 describe('context files on disk', () => {
+  it('keeps assets managed in settings inside the project even through symbolic links', async () => {
+    const external = await fixture({ 'logo.svg': '<svg id="original"/>' });
+    const dir = await fixture({
+      ...files,
+      'tokenbook.config.json': {
+        source: ['tokens/*.json'],
+        context: { dir: 'linked/ai' },
+        generate: [{ format: 'css', path: 'linked/styles.css' }],
+        translations: { de: 'linked/de.json' },
+      },
+    });
+    symlinkSync(external, join(dir, 'linked'), 'junction');
+    symlinkSync(join(external, 'logo.svg'), join(dir, 'tokenbook-logo.svg'));
+    const source = join(dir, 'tokenbook.config.json');
+    const outside = /inside the config folder/;
+    await assert.rejects(writeContext(source), outside);
+    await assert.rejects(writeGenerated(source), outside);
+    await assert.rejects(
+      saveTranslation(source, { code: 'de', strings: { 'site.theme': 'Thema' } }),
+      outside
+    );
+    await assert.rejects(
+      saveLogo(source, {
+        variant: 'light',
+        name: 'mark.svg',
+        data: Buffer.from('<svg/>').toString('base64'),
+      }),
+      outside
+    );
+    assert.deepEqual(await fs.readdir(external), ['logo.svg']);
+    assert.equal(read(external, 'logo.svg'), '<svg id="original"/>');
+    const kept = await writeGenerated(
+      { source: ['tokens/*.json'], generate: [{ format: 'css', path: 'tokenbook-logo.svg' }] },
+      dir,
+      { keepExisting: true }
+    );
+    assert.deepEqual(kept.kept, ['tokenbook-logo.svg']);
+    const explicit = await writeContext(source, { out: join(external, 'explicit') });
+    assert.ok(explicit.files.some(({ file }) => file === 'tokens.json'));
+    await fs.mkdir(join(dir, 'styles'));
+    symlinkSync(join(dir, 'styles'), join(dir, 'local-link'), 'junction');
+    await writeGenerated(
+      { source: ['tokens/*.json'], generate: [{ format: 'css', path: 'local-link/tokens.css' }] },
+      dir
+    );
+    assert.match(read(dir, 'styles/tokens.css'), /--color-white/);
+  });
+
   it('refuses to publish over the source tokens and leaves the entire export untouched', async () => {
     const dir = await fixture({
       'tokenbook.config.json': { source: ['tokens.json'], output: '.' },
@@ -2071,6 +2187,13 @@ describe('context files on disk', () => {
 });
 
 describe('environment', () => {
+  it('ignores quotes in comments after a quoted value', () => {
+    assert.deepEqual(parseEnvFile('A="x # y" # "note"\nB=plain # "note"'), {
+      A: 'x # y',
+      B: 'plain',
+    });
+  });
+
   it('reads .env.local over .env next to the config', async () => {
     const dir = await fixture({
       ...files,
@@ -2139,6 +2262,90 @@ describe('generated style files', () => {
     assert.match(android, /<color name="component_button_fill">#FF2563EB<\/color>/);
     assert.match(android, /<dimen name="component_button_padding">12dp<\/dimen>/);
     assert.match(android, /<integer name="motion_duration_standard">180<\/integer>/);
+  });
+
+  it('exports colors that exist only in a secondary theme', async () => {
+    const model = await modelFrom(
+      {
+        'tokens/base.json': {},
+        'themes/light.json': {},
+        'themes/dark.json': { color: { $type: 'color', accent: { $value: '#f00' } } },
+      },
+      { themes: { light: ['themes/light.json'], dark: ['themes/dark.json'] } }
+    );
+    assert.match(generateFile(model, 'android'), /<color name="accent_dark">#FFFF0000<\/color>/);
+    assert.match(generateFile(model, 'swift'), /public enum Dark \{\n\s+public static let accent/);
+  });
+
+  it('generates Swift for reserved names and multiline titles', async () => {
+    const model = await modelFrom(
+      {
+        'tokens/base.json': { color: { $type: 'color', class: { $value: '#123' } } },
+        'themes/any.json': { color: { class: { $value: '#456' } } },
+      },
+      { title: 'Brand\nKit', themes: { light: ['tokens/base.json'], Any: ['themes/any.json'] } }
+    );
+    const swift = generateFile(model, 'swift');
+    assert.match(swift, /^\/\/ Tokens from tokenbook: Brand Kit\./);
+    assert.ok(swift.includes('public static let `class`'));
+    assert.ok(swift.includes('public enum `Any`'));
+  });
+
+  it('keeps native theme names unique and generates valid XML comments', async () => {
+    const model = await modelFrom(
+      {
+        'tokens/base.json': {
+          color: {
+            $type: 'color',
+            accent: { $value: '#000' },
+            'accent-high-contrast': { $value: '#000' },
+          },
+        },
+        'themes/light.json': {},
+        'themes/contrast.json': { color: { accent: { $value: '#f00' } } },
+      },
+      {
+        title: 'Brand -- refreshed',
+        themes: {
+          light: ['themes/light.json'],
+          'high-contrast': ['themes/contrast.json'],
+          'high contrast': ['themes/contrast.json'],
+          '🌘': ['themes/contrast.json'],
+        },
+      }
+    );
+    const android = generateFile(model, 'android');
+    const names = [...android.matchAll(/<color name="([^"]+)"/g)].map(([, name]) => name);
+    assert.equal(new Set(names).size, names.length);
+    for (const [, comment] of android.matchAll(/<!--(.*?)-->/g)) {
+      assert.doesNotMatch(comment, /--/);
+    }
+    const swift = generateFile(model, 'swift');
+    assert.equal(swift.match(/public enum HighContrast \{/g)?.length, 1);
+    assert.match(swift, /public enum HighContrast2 \{/);
+    assert.match(swift, /public enum Theme \{/);
+  });
+
+  it('escapes theme names inside CSS selectors', async () => {
+    const model = await modelFrom(
+      { 'tokens/base.json': {}, 'themes/contrast.json': {} },
+      { themes: { light: ['tokens/base.json'], 'high "contrast"': ['themes/contrast.json'] } }
+    );
+    assert.ok(generateFile(model, 'css').includes(String.raw`[data-theme="high \"contrast\""]`));
+  });
+
+  it('exports inherited CSS variables that only exist in one theme', async () => {
+    const model = await modelFrom(
+      {
+        'tokens/base.json': { source: { $type: 'color', accent: { $value: '#f00' } } },
+        'themes/dark.json': { color: { $extends: '{source}' } },
+      },
+      { themes: { light: ['tokens/base.json'], dark: ['themes/dark.json'] } }
+    );
+    assert.match(
+      generateFile(model, 'css'),
+      /\[data-theme="dark"\] \{[^}]*--color-accent: #ff0000;/
+    );
   });
 
   it('makes Tailwind follow the theme when its name differs from the token variable', async () => {

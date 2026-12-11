@@ -443,7 +443,11 @@ async function locateToken(
         }
       }
       const normalized = normalizeTokens(tree as Json, { nameSeparator: separator });
-      const at = token.at.at(-1) === '$root' ? [...path, '$root'] : path;
+      const group = path.reduce<unknown>(readProperty, normalized);
+      const at =
+        token.at.at(-1) === '$root' || (!pointer && isObject(group) && '$root' in group)
+          ? [...path, '$root']
+          : path;
       const applicable = documents.filter(({ files }) =>
         files.some((entry) => entry.file === file)
       );

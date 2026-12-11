@@ -23,14 +23,14 @@ interface RulesPageProps {
 
 /** Правила раздела: свои и корневых групп — сверху, вложенных групп и токенов — по порядку токенов. */
 export const sectionRules = (model: TokenbookModel, section: SectionModel) => {
-  const top = [...new Set([section.id, ...section.groups.map((group) => group.id)])].filter(
-    (key) => model.rules[key]
+  const top = [...new Set([section.id, ...section.groups.map((group) => group.id)])].filter((key) =>
+    Object.hasOwn(model.rules, key)
   );
   const nested = [
     ...new Set(
       section.groups.flatMap(allTokens).flatMap((token) => ruleKeysFor(token.path).slice(1))
     ),
-  ].filter((key) => model.rules[key] && !top.includes(key));
+  ].filter((key) => Object.hasOwn(model.rules, key) && !top.includes(key));
   return { top, nested };
 };
 
@@ -48,7 +48,7 @@ const RulesPage = ({ model, route, links, t }: RulesPageProps) => {
   const missing = sections.length - withRules.length;
   // Токены, на которые распространяется хотя бы одно правило (свое, группы или раздела).
   const covered = [...tokens.values()].filter(({ token, section }) =>
-    [section.id, ...ruleKeysFor(token.path)].some((key) => model.rules[key])
+    [section.id, ...ruleKeysFor(token.path)].some((key) => Object.hasOwn(model.rules, key))
   ).length;
   const addRule = (section: SectionModel) => (
     <RuleAdd

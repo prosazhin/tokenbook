@@ -21,7 +21,7 @@ const loadRuleSlot = async () =>
  * Без текста ничего не показывает: кнопку «Добавить правило» ставит страница рядом с заголовком (`RuleAdd`).
  */
 const Rules = async ({ markdown, model, route, links, className, ruleKey }: RulesProps) => {
-  if (!markdown) return null;
+  if (typeof markdown !== 'string' || !markdown) return null;
   const RuleSlot = await loadRuleSlot();
   const editable = RuleSlot && model.preview && ruleKey;
   const plate = (
@@ -56,8 +56,8 @@ interface RuleAddProps {
 export const RuleAdd = async ({ model, ruleKey, choices }: RuleAddProps) => {
   const RuleSlot = await loadRuleSlot();
   if (!RuleSlot || !model.preview) return null;
-  const free = choices?.filter((choice) => !model.rules[choice.key]);
-  if (!free && model.rules[ruleKey]) return null;
+  const free = choices?.filter((choice) => !Object.hasOwn(model.rules, choice.key));
+  if (!free && Object.hasOwn(model.rules, ruleKey)) return null;
   if (free && free.length === 0) return null;
   return (
     <RuleSlot

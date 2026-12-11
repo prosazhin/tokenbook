@@ -184,6 +184,7 @@ describe('cli', () => {
       const ai = await get(on, '/docs/ai/');
       assert.equal(ai.status, 200);
       assert.match(await ai.text(), /claude mcp add --transport http tokenbook \/docs\/mcp/);
+      assert.equal((await get(on, '/docsai/')).status, 404);
       const readToken = async (path: string) => {
         const response = await post(on, path);
         assert.equal(response.status, 200, path);
@@ -193,6 +194,16 @@ describe('cli', () => {
         return JSON.parse(result.content[0].text);
       };
       assert.equal((await readToken('/docs/mcp')).values.default.css, '4px');
+      const oversized = await fetch(`${on}/docs/mcp`, {
+        method: 'POST',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'ping',
+          params: { text: 'аб'.repeat(270_000) },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      assert.equal(oversized.status, 413);
       writeFileSync(
         join(dir, 'tokens.json'),
         JSON.stringify({ space: { $type: 'dimension', 1: { $value: px(8) } } })

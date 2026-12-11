@@ -86,10 +86,11 @@ export interface HistoryItem {
 
 /** id токена → его записи в журнале. Удалённых токенов на сайте нет, поэтому удаления не входят. */
 export function tokenHistory(changelog: ChangelogEntry[]): Record<string, HistoryItem[]> {
-  const history: Record<string, HistoryItem[]> = {};
+  const history = new Map<string, HistoryItem[]>();
   const add = (id: string, item: HistoryItem) => {
-    if (!Object.hasOwn(history, id)) history[id] = [];
-    history[id].push(item);
+    const items = history.get(id);
+    if (items) items.push(item);
+    else history.set(id, [item]);
   };
   for (const entry of changelog) {
     const base = {
@@ -121,5 +122,5 @@ export function tokenHistory(changelog: ChangelogEntry[]): Record<string, Histor
       });
     }
   }
-  return history;
+  return Object.fromEntries(history);
 }

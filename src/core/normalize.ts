@@ -144,14 +144,21 @@ function normalizeValue(type: string | undefined, value: unknown) {
   return { type, value };
 }
 
-function renameRefs(value: unknown, separator: string, member?: string): unknown {
+function renameRefs(
+  value: unknown,
+  separator: string,
+  groupTokens: Set<string>,
+  member?: string
+): unknown {
   if (typeof value === 'string') {
     if (member === '$ref' || member === '$extends') {
       const path = jsonPointer(value);
       if (path) {
         const property = path.findIndex((key) => key.startsWith('$'));
         const end = property < 0 ? path.length : property;
-        const names = path.slice(0, end).flatMap((key) => key.split(separator).filter(Boolean));
+        const source = path.slice(0, end);
+        const names = source.flatMap((key) => key.split(separator).filter(Boolean));
+        if (groupTokens.has(JSON.stringify(source))) names.push('$root');
         return pointerFromPath([...names, ...path.slice(end)]);
       }
     }
@@ -160,10 +167,10 @@ function renameRefs(value: unknown, separator: string, member?: string): unknown
       (_, inner: string) => `{${inner.split(separator).join('.')}}`
     );
   }
-  if (Array.isArray(value)) return value.map((item) => renameRefs(item, separator));
+  if (Array.isArray(value)) return value.map((item) => renameRefs(item, separator, groupTokens));
   if (isObject(value)) {
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, renameRefs(v, separator, k)])
+      Object.entries(value).map(([k, v]) => [k, renameRefs(v, separator, groupTokens, k)])
     );
   }
   return value;
@@ -176,23 +183,18 @@ function setPath(tree: Json, path: string[], node: unknown) {
     if (isObject(next) && !('$value' in next)) {
       current = next;
     } else {
-      const created: Json = {};
-      Object.defineProperty(current, key, {
-        value: created,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
+      const created: Json = isObject(next) ? { $root: next } : {};
+      put(current, key, created);
       current = created;
     }
   }
   const last = path.at(-1)!;
-  Object.defineProperty(current, last, {
-    value: node,
-    enumerable: true,
-    configurable: true,
-    writable: true,
-  });
+  const existing = Object.hasOwn(current, last) ? current[last] : undefined;
+  if (isObject(node) && '$value' in node && isObject(existing) && !('$value' in existing)) {
+    put(existing, '$root', node);
+  } else {
+    put(current, last, node);
+  }
 }
 
 /**
@@ -252,27 +254,38 @@ export function normalizeTokens(tree: Json, options: NormalizeOptions = {}): Jso
 
   // Плоские имена → вложенные группы: тип и описание групп не трогаем, токены переносим по пути.
   const nested: Json = {};
-  const spread = (node: Json, path: string[]) => {
+  const tokenPaths = new Map<string, string[]>();
+  const spread = (node: Json, path: string[], source: string[]) => {
     for (const [key, child] of Object.entries(node)) {
       if (key.startsWith('$')) {
-        if (path.length === 0) setPath(nested, [key], renameRefs(child, separator, key));
+        if (path.length === 0) setPath(nested, [key], child);
         continue;
       }
       if (!isObject(child)) continue;
       const here = [...path, ...key.split(separator).filter(Boolean)];
+      const original = [...source, key];
       if ('$value' in child) {
-        setPath(nested, here, renameRefs(child, separator));
+        tokenPaths.set(JSON.stringify(original), here);
+        setPath(nested, here, child);
       } else {
-        spread(child, here);
+        spread(child, here, original);
         // Метаданные группы (`$type`, `$description`) лежат в самой группе.
         for (const [meta, value] of Object.entries(child)) {
           if (meta.startsWith('$') && meta !== '$value') {
-            setPath(nested, [...here, meta], renameRefs(value, separator, meta));
+            setPath(nested, [...here, meta], value);
           }
         }
       }
     }
   };
-  spread(walked, []);
-  return nested;
+  spread(walked, [], []);
+  const groupTokens = new Set<string>();
+  for (const [source, path] of tokenPaths) {
+    const node = path.reduce<unknown>(
+      (value, key) => (isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined),
+      nested
+    );
+    if (isObject(node) && '$root' in node && !('$value' in node)) groupTokens.add(source);
+  }
+  return renameRefs(nested, separator, groupTokens) as Json;
 }

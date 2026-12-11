@@ -36,12 +36,32 @@ const themeOf = (selector: string): string | null => {
 
 /** Объявления `--name: value` по блокам, с селекторами всех уровней вложенности. */
 function declarations(text: string) {
-  const clean = text.replace(/\/\*[\s\S]*?\*\//g, '');
   const out: { selectors: string[]; name: string; value: string }[] = [];
   const stack: string[] = [];
   let buffer = '';
-  for (const char of clean) {
-    if (char === '{') {
+  let quote = '';
+  let parentheses = 0;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (char === '\\') {
+      buffer += text.slice(index, index + 2);
+      index++;
+    } else if (quote) {
+      buffer += char;
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") {
+      buffer += char;
+      quote = char;
+    } else if (char === '/' && text[index + 1] === '*') {
+      const end = text.indexOf('*/', index + 2);
+      if (end === -1) break;
+      index = end + 1;
+    } else if (char === '(' || char === ')') {
+      parentheses = Math.max(0, parentheses + (char === '(' ? 1 : -1));
+      buffer += char;
+    } else if (parentheses) {
+      buffer += char;
+    } else if (char === '{') {
       stack.push(buffer.trim());
       buffer = '';
     } else if (char === '}') {
@@ -150,6 +170,15 @@ function put(tree: Json, path: string[], value: Json) {
   let node = tree;
   for (const [index, key] of path.entries()) {
     const last = index === path.length - 1;
+    if (!Object.hasOwn(node, key)) {
+      Object.defineProperty(node, key, {
+        value: last ? value : {},
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      if (last) return;
+    }
     const current = node[key];
     if (last) {
       if (current && typeof current === 'object' && !('$value' in (current as Json))) {
@@ -174,8 +203,9 @@ export function fromCss(files: string[]): CssImport {
   const skipped = new Set<string>();
   const baseValues = new Map<string, string>();
   const themeValues = new Map<string, Map<string, string>>();
-  const bases = files.map((text) => {
-    const base: Json = {};
+  const groups = new Set<string>();
+  const baseByFile = files.map((text) => {
+    const base = new Map<string, string>();
     for (const { selectors, name, value } of declarations(text)) {
       const path = name.split('-').filter(Boolean);
       if (path.length === 0) continue;
@@ -191,21 +221,30 @@ export function fromCss(files: string[]): CssImport {
         values.set(name, value);
       } else if (selectors.length === 0 || selectors.every((selector) => BASE.test(selector))) {
         baseValues.set(name, value);
-        put(base, path, token(name, value));
+        base.set(name, value);
       } else {
         skipped.add(selectors.at(-1)!);
+        continue;
       }
+      for (let size = 1; size < path.length; size++) groups.add(path.slice(0, size).join('.'));
     }
     return base;
   });
+  // Токен группы записывается в $root во всех файлах, иначе при слиянии он заменит дочерние.
+  const tree = (values: Map<string, string>, override = false) => {
+    const result: Json = {};
+    for (const [name, value] of values) {
+      if (override && baseValues.get(name) === value) continue;
+      const path = name.split('-').filter(Boolean);
+      if (groups.has(path.join('.'))) path.push('$root');
+      put(result, path, token(name, value));
+    }
+    return result;
+  };
+  const bases = baseByFile.map((values) => tree(values));
   // Сравниваем с итоговой базой, когда учтены все объявления из всех файлов.
   for (const [theme, values] of themeValues) {
-    const overrides: Json = {};
-    for (const [name, value] of values) {
-      if (baseValues.get(name) !== value) {
-        put(overrides, name.split('-').filter(Boolean), token(name, value));
-      }
-    }
+    const overrides = tree(values, true);
     if (Object.keys(overrides).length > 0) themes.set(theme, overrides);
   }
   if (skipped.size > 0) {

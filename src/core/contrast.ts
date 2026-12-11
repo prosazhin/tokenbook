@@ -53,15 +53,28 @@ const oklabToLinear = (l: number, a: number, b: number) => {
 const amount = (part: string, scale = 1) =>
   part === 'none' ? 0 : part.endsWith('%') ? (parseFloat(part) / 100) * scale : Number(part);
 const alphaOf = (part: string | undefined) => (part === undefined ? 1 : amount(part));
+const angleInDegrees = (part: string) => {
+  if (part === 'none') return 0;
+  const angle = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)?$/.exec(part);
+  if (!angle) return NaN;
+  const [, value, unit = 'deg'] = angle;
+  const scale = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
+  return Number(value) * scale[unit as keyof typeof scale];
+};
 
 /** `color(display-p3 …)`, `color(rec2020 …)`, `oklab()`, `oklch()`, `hsl()` → sRGB 0–255; иначе `null`. */
 function parseWideColor(value: string): Rgba | null {
   const match = value.match(/^([a-z]+)\(\s*([^)]*?)\s*\)$/);
   if (!match) return null;
   const [, fn, body] = match;
-  const [main, alphaPart] = body.split('/').map((part) => part.trim());
+  const [main, slashAlpha, extra] = body.split('/').map((part) => part.trim());
+  if (extra !== undefined) return null;
   const parts = main.split(/[\s,]+/).filter(Boolean);
-  const alpha = alphaOf(alphaPart);
+  const legacyHsl = (fn === 'hsl' || fn === 'hsla') && main.includes(',') && parts.length === 4;
+  const alphaPart = legacyHsl && slashAlpha === undefined ? parts.pop() : slashAlpha;
+  const opacity = alphaOf(alphaPart);
+  if (!Number.isFinite(opacity)) return null;
+  const alpha = Math.min(1, Math.max(0, opacity));
   if (fn === 'color') {
     const [space, ...rest] = parts;
     const c = rest.slice(0, 3).map((part) => amount(part));
@@ -82,19 +95,19 @@ function parseWideColor(value: string): Rgba | null {
   if (fn === 'oklab' || fn === 'oklch') {
     const l = amount(parts[0]);
     const second = amount(parts[1], 0.4);
-    const third = fn === 'oklab' ? amount(parts[2], 0.4) : parseFloat(parts[2]);
+    const third = fn === 'oklab' ? amount(parts[2], 0.4) : angleInDegrees(parts[2]);
     const [a, b] =
       fn === 'oklab'
         ? [second, third]
         : [second * Math.cos((third * Math.PI) / 180), second * Math.sin((third * Math.PI) / 180)];
-    if ([l, a, b].some(Number.isNaN)) return null;
+    if (![l, a, b].every(Number.isFinite)) return null;
     return [...toChannels(oklabToLinear(l, a, b)), alpha];
   }
   if (fn === 'hsl' || fn === 'hsla') {
-    const h = (((parseFloat(parts[0]) % 360) + 360) % 360) / 360;
+    const h = (((angleInDegrees(parts[0]) % 360) + 360) % 360) / 360;
     const sat = amount(parts[1]);
     const light = amount(parts[2]);
-    if ([h, sat, light].some(Number.isNaN)) return null;
+    if (![h, sat, light].every(Number.isFinite)) return null;
     const q = light < 0.5 ? light * (1 + sat) : light + sat - light * sat;
     const p = 2 * light - q;
     const hue = (t: number) => {
@@ -136,15 +149,26 @@ export function parseSrgb(css: string): Rgba | null {
     const a = full.length === 8 ? parseInt(full.slice(6, 8), 16) / 255 : 1;
     return [r, g, b, a];
   }
-  const rgb = value.match(
-    /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*(?:[/,]\s*([\d.]+%?))?\s*\)$/
-  );
-  if (rgb) {
-    const alpha =
-      rgb[4] === undefined ? 1 : rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : Number(rgb[4]);
-    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), alpha];
-  }
-  return null;
+  const rgb = /^rgba?\(\s*([^()]*)\s*\)$/.exec(value)?.[1];
+  if (!rgb) return null;
+  const [channels, alpha, extra] = rgb.trim().split(/\s*\/\s*/);
+  const comma = channels.includes(',');
+  const parts = channels.split(comma ? /\s*,\s*/ : /\s+/);
+  if (alpha !== undefined) {
+    if (extra !== undefined || comma || parts.length !== 3) return null;
+    parts.push(alpha);
+  } else if (!comma && parts.length !== 3) return null;
+  if (
+    (parts.length !== 3 && parts.length !== 4) ||
+    parts.some((part) => !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/.test(part))
+  )
+    return null;
+  return [
+    Math.min(255, Math.max(0, amount(parts[0], 255))),
+    Math.min(255, Math.max(0, amount(parts[1], 255))),
+    Math.min(255, Math.max(0, amount(parts[2], 255))),
+    Math.min(1, Math.max(0, alphaOf(parts[3]))),
+  ];
 }
 
 /** Цвет с альфой поверх непрозрачного фона. */
@@ -185,6 +209,10 @@ export function contrastRatio(
   // Округление только при показе: 4.499 не проходит AA, даже если показывается как 4.50.
   return (light + 0.05) / (dark + 0.05);
 }
+
+/** Фон темы при показе образцов и проверке цветов. */
+export const surfaceFor = (mode: string, surfaces: Record<string, string>) =>
+  Object.hasOwn(surfaces, mode) ? surfaces[mode] : /dark|night/i.test(mode) ? '#0f172a' : '#ffffff';
 
 /** Уровни WCAG 2.x: AA — 4.5 (крупный текст — 3), AAA — 7 (крупный — 4.5). */
 export const wcag = (ratio: number) => ({
@@ -376,7 +404,9 @@ export function computeContrast(
       if (!fg || !bg) continue;
       // Прозрачный фон: контраст зависит от того, что под ним, — не проверяем, а не считаем на фоне темы.
       const translucent = (parseColor(bg)?.[3] ?? 1) < 1;
-      const ratio = translucent ? null : contrastRatio(fg, bg, surfaces[mode]);
+      const ratio = translucent
+        ? null
+        : contrastRatio(fg, bg, Object.hasOwn(surfaces, mode) ? surfaces[mode] : undefined);
       Object.defineProperty(results, mode, {
         value: {
           text: fg,

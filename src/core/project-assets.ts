@@ -1,14 +1,14 @@
 import { constants } from 'node:fs';
-import { access } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { access, lstat } from 'node:fs/promises';
+import { extname, join, relative, resolve } from 'node:path';
 import { cleanTranslations } from '../i18n-custom.ts';
 import { LOGO_MAX_BYTES, LOGO_TYPES } from './brand.ts';
 import { contextFiles, enabledContextFiles, type ContextFile } from './context.ts';
 import { generateFile, GENERATE_FILES } from './css.ts';
 import { buildModel } from './load.ts';
-import { commitProjectFiles, planProjectChange } from './project-files.ts';
+import { commitProjectFiles, physicalDirectory, planProjectChange } from './project-files.ts';
 import { projectRoot, withProjectLock } from './project-lock.ts';
-import { insideRoot, relativePath } from './project-paths.ts';
+import { insideRoot, outside, relativePath } from './project-paths.ts';
 import { loadConfig } from './token-sources.ts';
 import { checkLocaleCode, coverage, localeTemplate, readTranslation } from './translations.ts';
 import type { ResolvedConfig, TokenbookConfig } from './types.ts';
@@ -32,13 +32,21 @@ export async function writeContext(
   const initial = await loadConfig(source, cwd);
   // Папка копий из «Настроек» (`context.dir`) — только внутри проекта, как пути файлов стилей.
   // `out` (флаг CLI) и `output` (папка сборки) задаёт сам автор, их не ограничиваем.
-  const output = (config: ResolvedConfig) =>
-    out
-      ? resolve(out)
-      : config.context?.dir?.trim()
-        ? insideRoot(config.rootDir, config.context.dir.trim())
-        : resolve(config.rootDir, config.output || 'tokenbook-static');
-  const initialDir = output(initial);
+  const output = async (config: ResolvedConfig) => {
+    if (out) return resolve(out);
+    const path = config.context?.dir?.trim();
+    if (!path) return resolve(config.rootDir, config.output || 'tokenbook-static');
+    const dir = insideRoot(config.rootDir, path);
+    const [root, target] = await Promise.all([
+      physicalDirectory(config.rootDir),
+      physicalDirectory(dir),
+    ]);
+    if (outside(relative(root, target))) {
+      throw new Error(`The path must be inside the config folder: ${path}`);
+    }
+    return dir;
+  };
+  const initialDir = await output(initial);
   const owner = await access(join(initial.rootDir, '.tokenbook'), constants.W_OK)
     .catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
@@ -53,15 +61,16 @@ export async function writeContext(
     );
   return withProjectLock(owner, async () => {
     const config = await loadConfig(source, cwd);
-    const dir = output(config);
+    const dir = await output(config);
     if (owner !== initial.rootDir && dir !== initialDir) {
       throw new Error('The output folder changed while saving. Try again.');
     }
     const model = await buildModel(config);
     const contents = contextFiles(model, { baseUrl: (config.basePath ?? '').replace(/\/+$/, '') });
     const enabled = enabledContextFiles(model);
+    const within = !out && config.context?.dir?.trim() ? config.rootDir : undefined;
     const changes = await Promise.all(
-      enabled.map((file) => planProjectChange(join(dir, file), contents[file]))
+      enabled.map((file) => planProjectChange(join(dir, file), contents[file], within))
     );
     await commitProjectFiles(changes, {
       protect: {
@@ -111,9 +120,18 @@ export async function writeGenerated(
         config.rootDir,
         /[\\/]$/.test(path) ? join(path, GENERATE_FILES[item.format]) : path
       );
-      const content = generateFile(model, item.format);
-      const change = await planProjectChange(target, content);
       const outputPath = relativePath(config.rootDir, target);
+      if (
+        keepExisting &&
+        (await lstat(target).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+        }))
+      ) {
+        kept.push(outputPath);
+        continue;
+      }
+      const content = generateFile(model, item.format);
+      const change = await planProjectChange(target, content, config.rootDir);
       if (keepExisting && change.before !== null) {
         kept.push(outputPath);
         continue;
@@ -159,7 +177,7 @@ export async function saveLogo(
   return withProjectLock(projectRoot(source, cwd), async () => {
     const config = await loadConfig(source, cwd);
     const file = insideRoot(config.rootDir, path);
-    const change = await planProjectChange(file, bytes);
+    const change = await planProjectChange(file, bytes, config.rootDir);
     await commitProjectFiles([change], {
       protect: {
         config: { ...config, brand: undefined },
@@ -214,7 +232,7 @@ export async function saveTranslation(
     const { [input.code]: configured, ...translations } = config.translations ?? {};
     const path = configured ?? `locales/${input.code}.json`;
     const file = insideRoot(config.rootDir, path);
-    const change = await planProjectChange(file, '');
+    const change = await planProjectChange(file, '', config.rootDir);
     if (change.before !== null && typeof change.before !== 'string') {
       throw new Error(`Cannot read the translation ${file}: the file link has no target`);
     }

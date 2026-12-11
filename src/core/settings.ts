@@ -123,7 +123,10 @@ function settingsFromConfig(config: ResolvedConfig): Settings {
     themes: Object.entries(config.themes ?? {}).map(([name, files]) => ({
       name,
       files,
-      surface: config.themeSurface?.[name] ?? '',
+      surface:
+        config.themeSurface && Object.hasOwn(config.themeSurface, name)
+          ? config.themeSurface[name]
+          : '',
     })),
     links: config.links ?? [],
     versions: config.versions ?? [],
@@ -209,22 +212,20 @@ function apply(
     locales.length === defaults.length && defaults.every((l) => locales.includes(l));
   set('locales', sameAsDefault ? undefined : locales);
 
-  const names = new Set<string>();
-  const themes: Record<string, string[]> = {};
-  const surface: Record<string, string> = {};
+  const themes = new Map<string, string[]>();
+  const surface = new Map<string, string>();
   for (const theme of input.themes) {
     const name = theme.name.trim();
     const files = theme.files.map((file) => file.trim()).filter(Boolean);
     if (!THEME_NAME.test(name))
       throw new Error(`Theme name must be letters, digits, - or _: "${name}"`);
-    if (names.has(name)) throw new Error(`Theme "${name}" is listed twice`);
+    if (themes.has(name)) throw new Error(`Theme "${name}" is listed twice`);
     if (files.length === 0) throw new Error(`Theme "${name}" needs at least one file`);
-    names.add(name);
-    themes[name] = files;
-    if (theme.surface.trim()) surface[name] = theme.surface.trim();
+    themes.set(name, files);
+    if (theme.surface.trim()) surface.set(name, theme.surface.trim());
   }
-  set('themes', names.size > 0 ? themes : undefined);
-  set('themeSurface', Object.keys(surface).length > 0 ? surface : undefined);
+  set('themes', themes.size > 0 ? Object.fromEntries(themes) : undefined);
+  set('themeSurface', surface.size > 0 ? Object.fromEntries(surface) : undefined);
 
   const links = input.links
     .map((link) => ({
@@ -326,12 +327,15 @@ function apply(
     explicit.push({
       id: section.id,
       tokens: section.tokens,
+      automatic: true,
       ...(input.hidden.includes(section.id) ? { hidden: true } : {}),
     });
   }
   // Ничего не скрыто, а список повторяет то, что сайт построит сам и в том же порядке, — список не нужен.
   const automatic = (item: Json, index: number) =>
-    Object.keys(item).every((key) => key === 'id' || key === 'tokens') &&
+    Object.keys(item).every(
+      (key) => key === 'id' || key === 'tokens' || (key === 'automatic' && item.automatic === true)
+    ) &&
     Array.isArray(item.tokens) &&
     item.tokens.length === 1 &&
     item.id === String(item.tokens[0]).replaceAll('.', '-') &&

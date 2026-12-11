@@ -14,7 +14,13 @@ import {
   type Cvd,
   type Rgb,
 } from './color-math.ts';
-import { contrastLevel, contrastRatio, parseColor, type ContrastLevel } from './contrast.ts';
+import {
+  contrastLevel,
+  contrastRatio,
+  parseColor,
+  surfaceFor,
+  type ContrastLevel,
+} from './contrast.ts';
 import type { UsageReport } from './scan.ts';
 import { AUDIT_CHECKS, type AuditCheckId } from './features.ts';
 import { modelTokens } from './tree.ts';
@@ -31,8 +37,7 @@ export const worstLevel = (levels: AuditLevel[]): AuditLevel =>
 // ─── Общее ───────────────────────────────────────────────────────────────────
 
 /** Фон темы: как у `surfaceFor` в UI, ядро от UI не зависит. */
-const surfaceOf = (model: TokenbookModel, mode: string) =>
-  model.surfaces[mode] ?? (/dark|night/i.test(mode) ? '#0f172a' : '#ffffff');
+const surfaceOf = (model: TokenbookModel, mode: string) => surfaceFor(mode, model.surfaces);
 
 const hasSegment = (token: TokenModel, pattern: RegExp) =>
   token.path.some((part) => pattern.test(part));
@@ -154,20 +159,20 @@ const nonTextAudit = (model: TokenbookModel, tokens: TokenModel[]): NonTextAudit
       return [];
     }
     if (token.path.some((part) => DECORATIVE.test(part) || NOT_ON_PAGE.test(part))) return [];
-    const modes: NonTextItem['modes'] = {};
+    const modes = new Map<string, NonTextItem['modes'][string]>();
     for (const mode of model.modes) {
       const css = token.modes[mode]?.css;
       // Прозрачного цвета на экране нет.
       if (!css || (parseColor(css)?.[3] ?? 1) < 0.05) continue;
-      modes[mode] = { css, ratio: contrastRatio(css, surfaces[mode], '#ffffff') };
+      modes.set(mode, { css, ratio: contrastRatio(css, surfaces[mode], '#ffffff') });
     }
-    const ratios = Object.values(modes).flatMap(({ ratio }) => (ratio === null ? [] : [ratio]));
+    const ratios = [...modes.values()].flatMap(({ ratio }) => (ratio === null ? [] : [ratio]));
     if (ratios.length === 0) return [];
     const min = Math.min(...ratios);
     return [
       {
         id: token.id,
-        modes,
+        modes: Object.fromEntries(modes),
         min,
         passes: min >= NON_TEXT_MIN,
         strict: hasSegment(token, IDENTIFYING),
@@ -234,14 +239,14 @@ export interface ApcaAudit {
 
 const apcaAudit = (model: TokenbookModel, tokens: TokenModel[]): ApcaAudit | null => {
   const pairs = model.contrast.map((pair): ApcaPair => {
-    const results: Record<string, ApcaResult> = {};
+    const results = new Map<string, ApcaResult>();
     for (const [mode, result] of Object.entries(pair.results)) {
       const under = solidColor(result.background, surfaceOf(model, mode));
       const over = under && solidOver(result.text, under);
       const lc = under && over ? apcaLc(over, under) : null;
       const use = lc === null ? null : apcaUse(lc);
       const aa = result.ratio !== null && result.ratio >= 4.5;
-      results[mode] = {
+      results.set(mode, {
         text: result.text,
         background: result.background,
         ratio: result.ratio,
@@ -255,9 +260,14 @@ const apcaAudit = (model: TokenbookModel, tokens: TokenModel[]): ApcaAudit | nul
               : !aa && Math.abs(lc) >= 75
                 ? 'apca-softer'
                 : null,
-      };
+      });
     }
-    return { text: pair.text, background: pair.background, label: pair.label, results };
+    return {
+      text: pair.text,
+      background: pair.background,
+      label: pair.label,
+      results: Object.fromEntries(results),
+    };
   });
   if (pairs.length === 0) return null;
   const diverging = pairs.filter((pair) =>
@@ -410,19 +420,20 @@ const cvdAudit = (model: TokenbookModel, tokens: TokenModel[]): CvdAudit | null 
     const chosen = model.modes
       .flatMap((mode) =>
         pool.flatMap((token) => {
-          const rgb =
-            token.modes[mode] && solidColor(token.modes[mode].css, surfaceOf(model, mode));
+          const css = token.modes[mode]?.css;
+          const rgb = css && solidColor(css, surfaceOf(model, mode));
           return rgb ? [{ token, rgb }] : [];
         })
       )
       .sort((a, b) => chroma(b.rgb) - chroma(a.rgb))[0]?.token;
-    const modes: CvdFamily['modes'] = {};
+    const modes = new Map<string, CvdFamily['modes'][string]>();
     for (const mode of model.modes) {
       const backdrop = surfaceOf(model, mode);
-      const rgb = chosen?.modes[mode] && solidColor(chosen.modes[mode].css, backdrop);
+      const css = chosen?.modes[mode]?.css;
+      const rgb = css && solidColor(css, backdrop);
       const best = chosen && rgb ? { token: chosen, rgb } : null;
       if (!best) continue;
-      modes[mode] = {
+      modes.set(mode, {
         token: best.token.id,
         views: {
           normal: hex(best.rgb),
@@ -430,9 +441,9 @@ const cvdAudit = (model: TokenbookModel, tokens: TokenModel[]): CvdAudit | null 
           deut: hex(simulateCvd(best.rgb, 'deut')),
           trit: hex(simulateCvd(best.rgb, 'trit')),
         },
-      };
+      });
     }
-    return Object.keys(modes).length > 0 ? [{ id, modes }] : [];
+    return modes.size > 0 ? [{ id, modes: Object.fromEntries(modes) }] : [];
   });
   if (families.length < 2) return null;
 
@@ -442,11 +453,11 @@ const cvdAudit = (model: TokenbookModel, tokens: TokenModel[]): CvdAudit | null 
   };
   const pairs = families.flatMap((a, index) =>
     families.slice(index + 1).flatMap((b): CvdPair[] => {
-      const modes: CvdPair['modes'] = {};
+      const modes = new Map<string, CvdPair['modes'][string]>();
       for (const mode of model.modes) {
         const left = a.modes[mode];
         const right = b.modes[mode];
-        if (!left || !right) continue;
+        if (!left?.views || !right?.views) continue;
         const distances = Object.fromEntries(
           CVD_VIEWS.map((view) => [view, distance(left.views[view], right.views[view])])
         ) as Record<CvdView, number>;
@@ -459,17 +470,24 @@ const cvdAudit = (model: TokenbookModel, tokens: TokenModel[]): CvdAudit | null 
           : CVD_VIEWS.slice(1).reduce((low, view) =>
               distances[view] < distances[low] ? view : low
             );
-        modes[mode] = {
+        modes.set(mode, {
           distances,
           worst,
           merges,
           // Похожие цвета статусов — не нарушение WCAG: стандарт требует не полагаться на один цвет
           // (1.4.1), а это решает значок или текст рядом. Поэтому «проверить», а не «нарушение».
           level: merges || distances[worst] < CVD_HARD ? 'info' : 'ok',
-        };
+        });
       }
-      return Object.keys(modes).length > 0
-        ? [{ a: a.id, b: b.id, modes, level: worstLevel(Object.values(modes).map((m) => m.level)) }]
+      return modes.size > 0
+        ? [
+            {
+              a: a.id,
+              b: b.id,
+              modes: Object.fromEntries(modes),
+              level: worstLevel([...modes.values()].map((m) => m.level)),
+            },
+          ]
         : [];
     })
   );
@@ -507,30 +525,37 @@ export interface ScaleAudit {
 const scaleAudit = (model: TokenbookModel, tokens: TokenModel[]): ScaleAudit | null => {
   const scales: ScaleSeries[] = [];
   for (const [id, group] of scaleGroups(tokens)) {
-    const lightness: Record<string, number[]> = {};
-    const colors: Record<string, string[]> = {};
-    const broken: Record<string, number[]> = {};
+    const lightness = new Map<string, number[]>();
+    const colors = new Map<string, string[]>();
+    const broken = new Map<string, number[]>();
     for (const mode of model.modes) {
       const values = group.map((token) => {
-        const rgb = token.modes[mode] && solidColor(token.modes[mode].css, surfaceOf(model, mode));
+        const css = token.modes[mode]?.css;
+        const rgb = css && solidColor(css, surfaceOf(model, mode));
         return rgb ? oklab(rgb)[0] : null;
       });
       if (values.some((value) => value === null)) continue;
       const list = values as number[];
       const direction = Math.sign(list[list.length - 1] - list[0]) || 1;
-      lightness[mode] = list;
-      colors[mode] = group.map((token) => token.modes[mode].css);
-      broken[mode] = list.flatMap((value, index) =>
-        index > 0 && (value - list[index - 1]) * direction < -0.002 ? [index] : []
+      lightness.set(mode, list);
+      colors.set(
+        mode,
+        group.map((token) => token.modes[mode].css)
+      );
+      broken.set(
+        mode,
+        list.flatMap((value, index) =>
+          index > 0 && (value - list[index - 1]) * direction < -0.002 ? [index] : []
+        )
       );
     }
-    if (Object.keys(lightness).length === 0) continue;
+    if (lightness.size === 0) continue;
     scales.push({
       id,
       steps: group.map((token) => token.name),
-      lightness,
-      colors,
-      broken,
+      lightness: Object.fromEntries(lightness),
+      colors: Object.fromEntries(colors),
+      broken: Object.fromEntries(broken),
       fixed: group.every((token) => !token.themed),
     });
   }
@@ -546,7 +571,9 @@ const scaleAudit = (model: TokenbookModel, tokens: TokenModel[]): ScaleAudit | n
     .filter((group) => group.length >= 3)
     .map((group): ScaleCohort => {
       const mode = Object.keys(group[0].lightness)[0];
-      const rows = group.flatMap((scale) => (scale.lightness[mode] ? [scale.lightness[mode]] : []));
+      const rows = group.flatMap((scale) =>
+        Object.hasOwn(scale.lightness, mode) ? [scale.lightness[mode]] : []
+      );
       return {
         steps: group[0].steps,
         scales: group.map((scale) => scale.id),
@@ -1050,12 +1077,15 @@ export const tokenFindings = (
   }
 
   const known = new Set(all.map((token) => token.id));
-  const out: Record<string, TokenFinding[]> = {};
+  const out = new Map<string, TokenFinding[]>();
   for (const [key, finding] of best) {
     const id = key.slice(0, key.indexOf('\n'));
-    if (known.has(id)) (out[id] ??= []).push(finding);
+    if (!known.has(id)) continue;
+    const findings = out.get(id);
+    if (findings) findings.push(finding);
+    else out.set(id, [finding]);
   }
-  return out;
+  return Object.fromEntries(out);
 };
 
 const checkIds = new WeakMap<TokenbookModel, AuditCheckId[]>();

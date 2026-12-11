@@ -20,6 +20,7 @@ import {
   type ProjectFileSnapshot,
 } from './project-files.ts';
 import { withProjectLock } from './project-lock.ts';
+import { outside } from './project-paths.ts';
 import { fingerprint } from './project-recovery.ts';
 import { NOT_A_COLOR } from './scan.ts';
 import { countTokens } from './import.ts';
@@ -167,7 +168,7 @@ export async function detectTokenFiles(rootDir: string): Promise<DetectedTokens[
 const insideRoot = (rootDir: string, pattern: string) => {
   const clean = pattern.trim();
   const rel = relative(rootDir, resolve(rootDir, clean));
-  if (!clean || isAbsolute(clean) || rel.startsWith('..') || isAbsolute(rel)) {
+  if (!clean || isAbsolute(clean) || outside(rel)) {
     throw new Error(`The path must be inside the project folder: ${pattern}`);
   }
   return clean;

@@ -15,6 +15,7 @@ import { removeMember } from '../src/core/json-edit.ts';
 import { flatten } from '../src/core/token-document.ts';
 import { loadConfig } from '../src/core/token-sources.ts';
 import { handleMcpMessage } from '../src/core/mcp.ts';
+import { countTokens } from '../src/core/import.ts';
 import { normalizeTokens } from '../src/core/normalize.ts';
 import { fromTokensStudio } from '../src/core/tokens-studio.ts';
 import type { TokenbookConfig } from '../src/core/types.ts';
@@ -36,6 +37,24 @@ const figma = (variables: object[]) => ({
 const red = { r: 1, g: 0, b: 0, a: 1 };
 
 describe('core review', () => {
+  it('imports Figma collections and modes named like inherited properties', () => {
+    const input = figma([{ name: 'spacing', resolvedType: 'FLOAT', valuesByMode: { m: 8 } }]);
+    Object.assign(input.meta.variableCollections.c, {
+      name: 'constructor',
+      modes: [
+        { modeId: 'm', name: 'constructor' },
+        { modeId: 'n', name: 'dark' },
+      ],
+    });
+    const result = fromFigmaVariables(input);
+    assert.equal(Object.hasOwn(result.files, 'constructor'), true);
+    assert.equal(Object.hasOwn(result.themes, 'constructor'), true);
+  });
+
+  it('counts group root tokens when previewing an import', () => {
+    assert.equal(countTokens({ gap: { $root: { $value: 4 } } }), 1);
+  });
+
   it('keeps Figma variable names away from object prototypes', () => {
     const { files } = fromFigmaVariables(
       figma([

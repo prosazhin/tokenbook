@@ -67,6 +67,13 @@ describe('tokens from CSS', () => {
     });
   });
 
+  it('keeps prototype names as own properties of the imported tree', () => {
+    const [base] = fromCss([':root { --__proto__-size: 4px; --constructor: 1; }']).bases;
+    assert.equal(Object.getPrototypeOf(base), Object.prototype);
+    assert.equal(Object.hasOwn(base, '__proto__'), true);
+    assert.equal(Object.hasOwn(base, 'constructor'), true);
+  });
+
   it('puts only changed values into the theme and skips other selectors', () => {
     assert.deepEqual(Object.keys(result.themes), ['dark']);
     const dark = result.themes.dark as Record<string, Record<string, Record<string, unknown>>>;
@@ -138,5 +145,38 @@ describe('tokens from CSS', () => {
       Object.fromEntries(modelTokens(model).map(({ token }) => [token.id, token.modes.dark.css])),
       { space: '8px', radius: '16px', gap: '12px', padding: '4px' }
     );
+  });
+
+  it('keeps the group token and its children across input files and themes', async () => {
+    const plan = planImport('css', [
+      { name: 'a', json: {}, text: ':root { --space: 4px; } .dark { --space: 8px; }' },
+      { name: 'b', json: {}, text: ':root { --space-small: 2px; }' },
+    ]);
+    const model = await modelFrom(
+      Object.fromEntries(
+        Object.entries(plan.outputs).map(([path, tree]) => [`tokens/${path}`, tree])
+      ),
+      { themes: { light: ['tokens/*.json'], dark: ['tokens/themes/dark.json'] } }
+    );
+    assert.deepEqual(
+      Object.fromEntries(
+        modelTokens(model).map(({ token }) => [
+          token.id,
+          [token.modes.light?.css, token.modes.dark?.css],
+        ])
+      ),
+      { space: ['4px', '8px'], 'space.small': ['2px', '2px'] }
+    );
+  });
+
+  it('preserves punctuation inside quoted CSS values and functions', () => {
+    const { bases } = fromCss([
+      ':root { --font-family: "ACME; {Display}"; --image: url(data:image/svg+xml;base64,YQ==); --space: 2px; }',
+    ]);
+    assert.deepEqual(bases[0], {
+      font: { family: { $type: 'fontFamily', $value: ['ACME; {Display}'] } },
+      image: { $value: 'url(data:image/svg+xml;base64,YQ==)' },
+      space: { $type: 'dimension', $value: { value: 2, unit: 'px' } },
+    });
   });
 });

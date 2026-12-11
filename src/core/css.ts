@@ -17,8 +17,8 @@ export interface CssBlock {
 
 /** Объявления токена в теме: составной typography раскладывается на переменные по полям. */
 const declarations = (token: TokenModel, mode: string): string[] => {
+  if (!Object.hasOwn(token.modes, mode)) return [];
   const value = token.modes[mode];
-  if (!value) return [];
   const fields = typographyFields(token, mode);
   if (fields.length === 0) return [`${token.cssVar}: ${value.css};`];
   return fields.flatMap((field) =>
@@ -39,7 +39,10 @@ export const cssBlocks = (model: TokenbookModel): CssBlock[] => {
     const lines = tokens
       .filter((token) => index === 0 || token.themed)
       .flatMap((token) => declarations(token, mode));
-    const selector = index === 0 ? ':root' : `[data-theme="${mode}"]`;
+    const name = mode
+      .replace(/["\\]/g, '\\$&')
+      .replace(/[\n\r\f]/g, (char) => `\\${char.charCodeAt(0).toString(16)} `);
+    const selector = index === 0 ? ':root' : `[data-theme="${name}"]`;
     return {
       mode,
       selector,

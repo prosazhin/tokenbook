@@ -53,6 +53,36 @@ describe('rule helpers', () => {
     assert.equal(setHeadingLevel('no headings', 3), 'no headings');
   });
 
+  it('preserves code in tilde fences and longer backtick fences', () => {
+    const code = [
+      '   ~~~markdown',
+      '# {a.b}',
+      '   ~~~~',
+      '````markdown',
+      '```',
+      '# {a.b}',
+      '````',
+    ].join('\n');
+    const markdown = `## {a.b}\n${code}\n### {a.b}`;
+    assert.equal(
+      replaceReferences(markdown, () => 'A'),
+      `## A\n${code}\n### A`
+    );
+    assert.equal(setHeadingLevel(markdown, 3), `### {a.b}\n${code}\n#### {a.b}`);
+  });
+
+  it('replaces references in quoted prose while preserving quoted fenced code', () => {
+    const markdown = '> Use {a.b}\n> > ~~~json\n> > "{a.b}"\n> > ~~~\n\nUse {a.b}';
+    assert.equal(
+      replaceReferences(markdown, () => 'A'),
+      '> Use A\n> > ~~~json\n> > "{a.b}"\n> > ~~~\n\nUse A'
+    );
+    assert.equal(
+      replaceReferences('> ~~~\n> {a.b}\n\nUse {a.b}', () => 'A'),
+      '> ~~~\n> {a.b}\n\nUse A'
+    );
+  });
+
   it('lists rule keys from group to token', () => {
     assert.deepEqual(ruleKeysFor(['color', 'text', 'primary']), [
       'color',

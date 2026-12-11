@@ -20,7 +20,7 @@ const Swatch = ({
   view: ViewProps;
 }) => {
   const value = token.modes[mode];
-  if (!value) return <div />;
+  if (!Object.hasOwn(token.modes, mode)) return <div />;
   const alpha = colorAlpha(value.css);
   const text = textOn(value.css);
 

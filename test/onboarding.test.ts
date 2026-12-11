@@ -31,6 +31,13 @@ const initialized = async (extra: Record<string, unknown> = {}) => {
 };
 
 describe('onboarding', () => {
+  it('connects a folder whose name starts with two dots inside the project', async () => {
+    const { config } = await initialized({
+      '..design/tokens.json': { size: { $type: 'number', $value: 1 } },
+    });
+    assert.deepEqual(await connectExistingTokens(config, ['..design/*.json']), { tokens: 1 });
+  });
+
   for (const action of ['connect', 'extract']) {
     it(`keeps the working project when ${action} would remove a required starter token`, async () => {
       const { dir, config } = await initialized({

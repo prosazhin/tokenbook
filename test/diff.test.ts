@@ -208,7 +208,14 @@ describe('cli diff', () => {
   });
 
   it('compares a git ref with the working tree without touching it', async () => {
-    const dir = await fixture({ ...before, 'tokenbook.config.json': config });
+    const dir = await fixture(
+      Object.fromEntries(
+        Object.entries({ ...before, 'tokenbook.config.json': config }).map(([file, value]) => [
+          `..design/${file}`,
+          value,
+        ])
+      )
+    );
     const git = (...args: string[]) =>
       spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
         cwd: dir,
@@ -217,18 +224,33 @@ describe('cli diff', () => {
     git('init', '-q');
     git('add', '.');
     git('commit', '-qm', 'v1');
-    writeFileSync(join(dir, 'tokens/a.json'), JSON.stringify(after['tokens/a.json']));
-    writeFileSync(join(dir, 'themes/dark.json'), JSON.stringify(after['themes/dark.json']));
+    writeFileSync(join(dir, '..design/tokens/a.json'), JSON.stringify(after['tokens/a.json']));
+    writeFileSync(
+      join(dir, '..design/themes/dark.json'),
+      JSON.stringify(after['themes/dark.json'])
+    );
     const status = git('status', '--porcelain').stdout;
 
-    const result = cli('diff', '--config', join(dir, 'tokenbook.config.json'), '--git', 'HEAD');
+    const result = cli(
+      'diff',
+      '--config',
+      join(dir, '..design/tokenbook.config.json'),
+      '--git',
+      'HEAD'
+    );
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /# Token changes: HEAD → working tree/);
     assert.match(result.stdout, /2 added, 1 removed, 1 changed/);
     assert.equal(git('status', '--porcelain').stdout, status);
     assert.equal(git('worktree', 'list').stdout.trim().split('\n').length, 1);
 
-    const bad = cli('diff', '--config', join(dir, 'tokenbook.config.json'), '--git', 'nope');
+    const bad = cli(
+      'diff',
+      '--config',
+      join(dir, '..design/tokenbook.config.json'),
+      '--git',
+      'nope'
+    );
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /git archive nope failed/);
   });

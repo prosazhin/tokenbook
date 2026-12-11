@@ -53,13 +53,29 @@ export function createReadRoutes(
       const model = await getModel();
       if (model.mcp !== 'public') return new Response(null, { status: 404 });
       let body: unknown;
+      const reader = request.body?.getReader();
       try {
-        body = await request.json();
+        const decoder = new TextDecoder();
+        let bytes = 0;
+        let raw = '';
+        while (reader) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (bytes > 1024 * 1024) {
+            void reader.cancel().catch(() => undefined);
+            return new Response(null, { status: 413, headers: mcpCors });
+          }
+          raw += decoder.decode(value, { stream: true });
+        }
+        body = JSON.parse(raw + decoder.decode());
       } catch {
         return Response.json(
           { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
           { status: 400, headers: mcpCors }
         );
+      } finally {
+        reader?.releaseLock();
       }
       const result = await handleMcpHttp(async () => model, body);
       return result.body === undefined

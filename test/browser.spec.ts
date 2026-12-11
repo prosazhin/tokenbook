@@ -131,6 +131,19 @@ it('uses search and token cards in the published site', { timeout: 90_000 }, asy
       await card.getByText('16px', { exact: true }).first().waitFor();
       await page.keyboard.press('ArrowLeft');
       await card.getByRole('heading', { name: 'space.medium', exact: true }).waitFor();
+      await card.evaluate((dialog) => {
+        const observer = new MutationObserver(() => {
+          if (dialog.querySelector('h2')?.textContent !== 'space.large') return;
+          observer.disconnect();
+          dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+          dialog.setAttribute('data-return-key-sent', '');
+        });
+        observer.observe(dialog, { childList: true, characterData: true, subtree: true });
+      });
+      await page.keyboard.press('ArrowRight');
+      await page.locator('dialog#tb-token[data-return-key-sent]').waitFor();
+      await card.getByRole('heading', { name: 'space.medium', exact: true }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('token'), 'space.medium');
       await page.keyboard.press('Escape');
       await card.waitFor({ state: 'hidden' });
       assert.equal(page.url(), `${url}?from=browser#space`);
@@ -140,6 +153,25 @@ it('uses search and token cards in the published site', { timeout: 90_000 }, asy
       }));
       assert.equal(clientWidth, 390);
       assert.equal(scrollWidth, clientWidth);
+    } finally {
+      await page.close();
+    }
+  });
+
+  await t.test('preserves the token and anchor when a link selects another language', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(`${origin}/docs/tokens/?lang=ru&from=browser&token=space.medium#space`);
+      await page.waitForURL((url) => url.pathname === '/docs/ru/tokens/');
+      const current = new URL(page.url());
+      assert.equal(current.searchParams.has('lang'), false);
+      assert.equal(current.searchParams.get('token'), 'space.medium');
+      assert.equal(current.searchParams.get('from'), 'browser');
+      assert.equal(current.hash, '#space');
+      await page
+        .locator('dialog#tb-token')
+        .getByRole('heading', { name: 'space.medium', exact: true })
+        .waitFor();
     } finally {
       await page.close();
     }

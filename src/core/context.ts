@@ -172,7 +172,7 @@ function sectionMarkdown(
   const topRules = new Set([section.id, ...section.groups.map((group) => group.id)]);
   topRules.delete(OVERVIEW_RULE);
   for (const key of topRules) {
-    if (model.rules[key]) lines.push(ruleText(model.rules[key], 4, byId), '');
+    if (Object.hasOwn(model.rules, key)) lines.push(ruleText(model.rules[key], 4, byId), '');
   }
 
   const styles = tokens.filter((token) => token.type === 'typography');
@@ -186,7 +186,9 @@ function sectionMarkdown(
         themed.map((token) => [
           tokenCell(token, m),
           code(token.cssVar),
-          ...model.modes.map((mode) => valueCell(token.modes[mode])),
+          ...model.modes.map((mode) =>
+            valueCell(Object.hasOwn(token.modes, mode) ? token.modes[mode] : undefined)
+          ),
         ])
       ),
       ''
@@ -228,7 +230,7 @@ function sectionMarkdown(
   const shown = new Set([OVERVIEW_RULE, ...topRules]);
   for (const token of tokens) {
     for (const key of ruleKeysFor(token.path)) {
-      if (shown.has(key) || !model.rules[key]) continue;
+      if (shown.has(key) || !Object.hasOwn(model.rules, key)) continue;
       shown.add(key);
       lines.push(`### ${m.guidelinesFor(key)}`, '', ruleText(model.rules[key], 4, byId), '');
     }
@@ -329,7 +331,9 @@ function referenceMarkdown(
         model.contrast.map((pair) => [
           cell(pair.text),
           cell(pair.background),
-          ...model.modes.map((mode) => (pair.results[mode] ? level(pair.results[mode]) : '—')),
+          ...model.modes.map((mode) =>
+            Object.hasOwn(pair.results, mode) ? level(pair.results[mode]) : '—'
+          ),
         ])
       ),
       ''

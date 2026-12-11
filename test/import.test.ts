@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, symlinkSync } from 'node:fs';
 import fs, { mkdir, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
@@ -84,10 +84,22 @@ describe('importTarget', () => {
   it('keeps the folder inside the project', () => {
     assert.equal(importTarget('/p', 'tokens/'), '/p/tokens');
     assert.equal(importTarget('/p', ''), '/p/tokens');
+    assert.equal(importTarget('/p', '..design'), '/p/..design');
     for (const bad of ['../x', '/etc', '.', 'a/../../b']) {
       assert.throws(() => importTarget('/p', bad), /inside the project/, bad);
     }
   });
+});
+
+it('rejects import files whose names would overwrite one another in the plan', () => {
+  assert.throws(
+    () =>
+      planImport('css', [
+        { name: 'brand/core', json: {}, text: ':root { --ink: #000; }' },
+        { name: 'brand-core', json: {}, text: ':root { --paper: #fff; }' },
+      ]),
+    /same output file.*brand-core\.json/
+  );
 });
 
 describe('runImport', () => {
@@ -399,9 +411,43 @@ if (result.connectError) {
       /Unknown import format/
     );
   });
+
+  it('refuses an output folder that is linked outside the project', async () => {
+    const dir = await project();
+    const external = await fixture({});
+    symlinkSync(external, join(dir, 'link'), 'junction');
+    await assert.rejects(
+      runImport(join(dir, 'tokenbook.config.json'), {
+        format: 'css',
+        from: 'files',
+        files: [{ name: 'a.css', text: ':root { --size: 4px; }' }],
+        out: 'link',
+        write: true,
+      }),
+      /inside the project/
+    );
+    assert.equal(existsSync(join(external, 'a.json')), false);
+  });
 });
 
 describe('connectImport', () => {
+  it('connects theme names that match inherited properties', async () => {
+    const dir = await project();
+    const config = join(dir, 'tokenbook.config.json');
+    const result = await runImport(config, {
+      format: 'css',
+      from: 'files',
+      files: [{ name: 'a.css', text: '[data-theme=constructor] { --space: 4px; }' }],
+      out: 'design',
+      write: true,
+      connect: true,
+    });
+    assert.deepEqual(result.connected?.themes, ['constructor']);
+    assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).themes, {
+      constructor: ['design/themes/constructor.json'],
+    });
+  });
+
   it('adds the folder once and does nothing when the config already has it', async () => {
     const dir = await project();
     const config = join(dir, 'tokenbook.config.json');
@@ -409,6 +455,26 @@ describe('connectImport', () => {
     assert.deepEqual(await connectImport(config, plan, 'base'), { source: false, themes: [] });
     assert.deepEqual(await connectImport(config, plan, 'design'), { source: true, themes: [] });
     assert.deepEqual(await connectImport(config, plan, 'design'), { source: false, themes: [] });
+  });
+});
+
+describe('writeImport output paths', () => {
+  it('rejects plan entries outside the output folder before writing anything', async () => {
+    const dir = await fixture({});
+    const target = join(dir, 'output');
+    const tree = { size: { $type: 'number', $value: 1 } };
+    for (const file of ['../other.json', join(dir, 'absolute.json'), 'linked/other.json']) {
+      await mkdir(target, { recursive: true });
+      if (file.startsWith('linked/')) symlinkSync(dir, join(target, 'linked'), 'junction');
+      await assert.rejects(
+        writeImport(
+          { outputs: { 'good.json': tree, [file]: tree }, warnings: [], themes: [] },
+          target
+        ),
+        /inside the .*folder/
+      );
+      assert.equal(existsSync(join(target, 'good.json')), false);
+    }
   });
 });
 

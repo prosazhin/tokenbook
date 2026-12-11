@@ -40,6 +40,10 @@ await writeFile(config, JSON.stringify({ source: ['tokens.json'] }));
 const model = await app.getModel();
 assert.equal(model.count, 0);
 assert.equal(await app.getModel(), model);
+const post = (body) => app.mcpRoute.POST(new Request('http://localhost/mcp', { method: 'POST', body }));
+const ping = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+assert.equal((await post(new Uint8Array(1024 * 1024 + 1))).status, 413);
+assert.deepEqual(await (await post(ping)).json(), { jsonrpc: '2.0', id: 1, result: {} });
 `,
       join(dir, 'tokenbook.config.json'),
     ],
