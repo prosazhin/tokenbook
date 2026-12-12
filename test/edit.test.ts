@@ -2447,3 +2447,9 @@ describe('logo', () => {
     assert.match(model.brand.logo ?? '', /^data:image\/svg\+xml/);
   });
 });
+
+it('round trips family names containing commas and quoted names', () => {
+  const fonts = ['A, B', '"Test"'];
+  const input = valueInput('fontFamily', fonts);
+  assert.deepEqual(parseInput('fontFamily', input.text, fonts), fonts);
+});

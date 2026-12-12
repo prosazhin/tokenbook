@@ -30,6 +30,7 @@ export function visibleChangelog(
         .filter((token) => !hidden(token.id))
         .map((token) => ({
           ...token,
+          ...(token.replaces && hidden(token.replaces) ? { replaces: undefined } : {}),
           values: Object.fromEntries(
             Object.entries(token.values).map(([mode, value]) => [mode, clean(value)!])
           ),

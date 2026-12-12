@@ -1,7 +1,6 @@
 import { Badge } from '@prosazhin/pbcomponents';
 import Tip from '../Tip.tsx';
 import { contrastLevel, type ContrastLevel } from '../../core/contrast.ts';
-import type { ContrastPair } from '../../core/types.ts';
 import {
   APCA_USES,
   NON_TEXT_MIN,
@@ -30,89 +29,61 @@ export const NonTextBlock = ({ data, model, a, link }: AuditProps & { data: NonT
     data.items.some((item) => Object.hasOwn(item.modes, mode))
   );
   return (
-    <div className='tb:flex tb:flex-col tb:gap-y-12'>
-      <ModeGroup
-        modes={modes}
-        model={model}
-      >
-        {modes.map((mode) => {
-          const items = data.items
-            .flatMap((item) =>
-              Object.hasOwn(item.modes, mode)
-                ? [{ id: item.id, strict: item.strict, ...item.modes[mode] }]
-                : []
-            )
-            .sort(
-              (x, y) =>
-                Number(passes(x.ratio)) - Number(passes(y.ratio)) || (x.ratio ?? 0) - (y.ratio ?? 0)
-            );
-          return (
-            <ThemePanel
-              key={mode}
-              mode={mode}
-              model={model}
-              single={modes.length === 1}
-            >
-              <Rows
-                items={items}
-                limit={12}
-                a={a}
-                render={(item) => {
-                  const level = passes(item.ratio) ? 'ok' : item.strict ? 'warning' : 'info';
-                  return (
-                    <li
-                      key={item.id}
-                      className='tb:flex tb:flex-wrap tb:items-center tb:gap-x-12 tb:gap-y-6'
-                    >
-                      <span
-                        aria-hidden
-                        className='tb:h-24 tb:w-48 tb:shrink-0 tb:rounded-6'
-                        style={{ border: `2px solid ${item.css}` }}
+    <ModeGroup>
+      {modes.map((mode) => {
+        const items = data.items.flatMap((item) =>
+          Object.hasOwn(item.modes, mode)
+            ? [{ id: item.id, strict: item.strict, ...item.modes[mode] }]
+            : []
+        );
+        return (
+          <ThemePanel
+            key={mode}
+            mode={mode}
+            model={model}
+            single={modes.length === 1}
+          >
+            <Rows
+              items={items}
+              render={(item) => {
+                const level = passes(item.ratio) ? 'ok' : item.strict ? 'warning' : 'info';
+                return (
+                  <li
+                    key={item.id}
+                    className='tb:flex tb:flex-wrap tb:items-center tb:gap-x-12 tb:gap-y-6'
+                  >
+                    <span
+                      aria-hidden
+                      className='tb:h-24 tb:w-48 tb:shrink-0 tb:rounded-6'
+                      style={{ border: `2px solid ${item.css}` }}
+                    />
+                    <span className='tb:text-t14 tb:min-w-0 tb:flex-1 tb:@min-[640px]:w-1/3 tb:@min-[640px]:flex-none'>
+                      <TokenId
+                        id={item.id}
+                        link={link}
                       />
-                      <span className='tb:text-t14 tb:min-w-0 tb:flex-1 tb:sm-min:w-1/3 tb:sm-min:flex-none'>
-                        <TokenId
-                          id={item.id}
-                          link={link}
-                        />
+                    </span>
+                    <span className='tb:@container tb:flex tb:w-full tb:flex-wrap tb:items-center tb:justify-end tb:gap-x-8 tb:gap-y-6 tb:@min-[640px]:w-auto tb:@min-[640px]:flex-[1_1_320px]'>
+                      <Gauge
+                        value={item.ratio ?? 1}
+                        min={1}
+                        max={7}
+                        marks={[NON_TEXT_MIN]}
+                        level={level}
+                        label={`${a.checks.nonText.threshold}: ${item.ratio?.toFixed(2)}:1`}
+                      />
+                      <span className='tb:text-t14 tb:w-64 tb:shrink-0 tb:text-right tb:tabular-nums'>
+                        {item.ratio === null ? '—' : `${item.ratio.toFixed(2)}:1`}
                       </span>
-                      <span className='tb:flex tb:w-full tb:items-center tb:gap-x-8 tb:sm-min:w-auto tb:sm-min:flex-1'>
-                        <Gauge
-                          value={item.ratio ?? 1}
-                          min={1}
-                          max={7}
-                          marks={[NON_TEXT_MIN]}
-                          level={level}
-                          label={`${a.checks.nonText.threshold}: ${item.ratio?.toFixed(2)}:1`}
-                        />
-                        <span className='tb:text-t14 tb:w-64 tb:shrink-0 tb:text-right tb:tabular-nums'>
-                          {item.ratio === null ? '—' : `${item.ratio.toFixed(2)}:1`}
-                        </span>
-                      </span>
-                    </li>
-                  );
-                }}
-              />
-            </ThemePanel>
-          );
-        })}
-      </ModeGroup>
-      <div className='tb:flex tb:flex-wrap tb:gap-8'>
-        <Badge
-          size='xs'
-          color='secondary'
-          theme='light'
-        >
-          {a.checks.nonText.onSurface}
-        </Badge>
-        <Badge
-          size='xs'
-          color='secondary'
-          theme='light'
-        >
-          {a.checks.nonText.threshold}
-        </Badge>
-      </div>
-    </div>
+                    </span>
+                  </li>
+                );
+              }}
+            />
+          </ThemePanel>
+        );
+      })}
+    </ModeGroup>
   );
 };
 
@@ -160,8 +131,8 @@ const ApcaRow = ({
           />
         </span>
       </div>
-      <div className='tb:grid tb:grid-cols-1 tb:gap-x-16 tb:gap-y-6 tb:sm-min:grid-cols-2'>
-        <div className='tb:text-t14 tb:flex tb:items-center tb:gap-x-8'>
+      <div className='tb:grid tb:grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] tb:gap-x-16 tb:gap-y-8'>
+        <div className='tb:@container tb:text-t14 tb:flex tb:flex-wrap tb:items-center tb:justify-between tb:gap-x-8 tb:gap-y-6'>
           <span className='tb:w-72 tb:shrink-0'>{a.checks.apca.wcag}</span>
           <Gauge
             value={result.ratio ?? 1}
@@ -175,7 +146,7 @@ const ApcaRow = ({
             {result.ratio === null ? '—' : `${result.ratio.toFixed(2)}:1`}
           </span>
         </div>
-        <div className='tb:text-t14 tb:flex tb:items-center tb:gap-x-8'>
+        <div className='tb:@container tb:text-t14 tb:flex tb:flex-wrap tb:items-center tb:justify-between tb:gap-x-8 tb:gap-y-6'>
           <span className='tb:w-72 tb:shrink-0'>Lc</span>
           <Gauge
             value={Math.abs(result.lc ?? 0)}
@@ -222,35 +193,30 @@ export const ApcaBlock = ({ data, model, a, link }: AuditProps & { data: ApcaAud
     data.pairs.some((pair) => Object.hasOwn(pair.results, mode))
   );
   return (
-    <div className='tb:flex tb:flex-col tb:gap-y-12'>
-      <ModeGroup
-        modes={modes}
-        model={model}
-      >
-        {modes.map((mode) => (
-          <ThemePanel
-            key={mode}
-            mode={mode}
-            model={model}
-            single={modes.length === 1}
-          >
-            <ul className='tb:flex tb:flex-col tb:gap-y-24'>
-              {data.pairs.map((pair) => (
-                <ApcaRow
-                  key={`${pair.text}|${pair.background}`}
-                  pair={pair}
-                  mode={mode}
-                  data={data}
-                  model={model}
-                  a={a}
-                  link={link}
-                />
-              ))}
-            </ul>
-          </ThemePanel>
-        ))}
-      </ModeGroup>
-    </div>
+    <ModeGroup>
+      {modes.map((mode) => (
+        <ThemePanel
+          key={mode}
+          mode={mode}
+          model={model}
+          single={modes.length === 1}
+        >
+          <ul className='tb:flex tb:flex-col tb:gap-y-32'>
+            {data.pairs.map((pair) => (
+              <ApcaRow
+                key={`${pair.text}|${pair.background}`}
+                pair={pair}
+                mode={mode}
+                data={data}
+                model={model}
+                a={a}
+                link={link}
+              />
+            ))}
+          </ul>
+        </ThemePanel>
+      ))}
+    </ModeGroup>
   );
 };
 
@@ -272,103 +238,91 @@ export const TextBlock = ({
   const modes = model.modes.filter((mode) =>
     data.pairs.some((pair) => Object.hasOwn(pair.results, mode))
   );
+  // Сравниваем темы в одном порядке, начиная с худшего контраста пары среди всех тем.
+  const pairs = data.pairs.toSorted(
+    (x, y) =>
+      Math.min(...Object.values(x.results).map((result) => result.ratio ?? Infinity)) -
+      Math.min(...Object.values(y.results).map((result) => result.ratio ?? Infinity))
+  );
   return (
-    <div className='tb:flex tb:flex-col tb:gap-y-12'>
-      <ModeGroup
-        modes={modes}
-        model={model}
-      >
-        {modes.map((mode) => {
-          const items = data.pairs
-            .flatMap((pair: ContrastPair) =>
-              Object.hasOwn(pair.results, mode) ? [{ pair, result: pair.results[mode] }] : []
-            )
-            .sort((x, y) => (x.result.ratio ?? 99) - (y.result.ratio ?? 99));
-          return (
-            <ThemePanel
-              key={mode}
-              mode={mode}
-              model={model}
-              single={modes.length === 1}
-            >
-              <Rows
-                items={items}
-                limit={12}
-                a={a}
-                render={({ pair, result }) => {
-                  const level = contrastLevel(result);
-                  return (
-                    <li
-                      key={`${pair.text}|${pair.background}`}
-                      className='tb:flex tb:flex-wrap tb:items-center tb:gap-x-12 tb:gap-y-6'
+    <ModeGroup>
+      {modes.map((mode) => {
+        const items = pairs.flatMap((pair) =>
+          Object.hasOwn(pair.results, mode) ? [{ pair, result: pair.results[mode] }] : []
+        );
+        return (
+          <ThemePanel
+            key={mode}
+            mode={mode}
+            model={model}
+            single={modes.length === 1}
+          >
+            <Rows
+              items={items}
+              render={({ pair, result }) => {
+                const level = contrastLevel(result);
+                return (
+                  <li
+                    key={`${pair.text}|${pair.background}`}
+                    className='tb:flex tb:flex-wrap tb:items-center tb:gap-x-12 tb:gap-y-6'
+                  >
+                    <span
+                      aria-hidden
+                      className='tb:text-tm16 tb:flex tb:h-32 tb:w-48 tb:shrink-0 tb:items-center tb:justify-center tb:rounded-6'
+                      style={{ color: result.text, background: result.background }}
                     >
-                      <span
-                        aria-hidden
-                        className='tb:text-tm16 tb:flex tb:h-32 tb:w-48 tb:shrink-0 tb:items-center tb:justify-center tb:rounded-6'
-                        style={{ color: result.text, background: result.background }}
-                      >
-                        Aa
+                      Aa
+                    </span>
+                    <span className='tb:text-t14 tb:min-w-0 tb:flex-1 tb:@min-[640px]:w-1/3 tb:@min-[640px]:flex-none'>
+                      <TokenId
+                        id={pair.text}
+                        link={link}
+                      />{' '}
+                      /{' '}
+                      <TokenId
+                        id={pair.background}
+                        link={link}
+                      />
+                    </span>
+                    <span className='tb:@container tb:flex tb:w-full tb:flex-wrap tb:items-center tb:justify-end tb:gap-x-8 tb:gap-y-6 tb:@min-[640px]:w-auto tb:@min-[640px]:flex-[1_1_320px]'>
+                      <Gauge
+                        value={result.ratio ?? 1}
+                        min={1}
+                        max={15}
+                        marks={[3, 4.5, 7]}
+                        level={TEXT_LEVEL[level]}
+                        label={`${a.checks.text.threshold}: ${result.ratio?.toFixed(2)}:1`}
+                      />
+                      <span className='tb:text-t14 tb:w-64 tb:shrink-0 tb:text-right tb:tabular-nums'>
+                        {result.ratio === null ? '—' : `${result.ratio.toFixed(2)}:1`}
                       </span>
-                      <span className='tb:text-t14 tb:min-w-0 tb:flex-1 tb:sm-min:w-1/3 tb:sm-min:flex-none'>
-                        <TokenId
-                          id={pair.text}
-                          link={link}
-                        />{' '}
-                        /{' '}
-                        <TokenId
-                          id={pair.background}
-                          link={link}
-                        />
-                      </span>
-                      <span className='tb:flex tb:w-full tb:items-center tb:gap-x-8 tb:sm-min:w-auto tb:sm-min:flex-1'>
-                        <Gauge
-                          value={result.ratio ?? 1}
-                          min={1}
-                          max={15}
-                          marks={[3, 4.5, 7]}
-                          level={TEXT_LEVEL[level]}
-                          label={`${a.checks.text.threshold}: ${result.ratio?.toFixed(2)}:1`}
-                        />
-                        <span className='tb:text-t14 tb:w-64 tb:shrink-0 tb:text-right tb:tabular-nums'>
-                          {result.ratio === null ? '—' : `${result.ratio.toFixed(2)}:1`}
-                        </span>
-                        {result.translucent ? (
-                          <Tip content={a.checks.text.translucentHint}>
-                            <Badge
-                              size='xs'
-                              color='secondary'
-                              theme='light'
-                            >
-                              {a.checks.text.translucent}
-                            </Badge>
-                          </Tip>
-                        ) : (
+                      {result.translucent ? (
+                        <Tip content={a.checks.text.translucentHint}>
                           <Badge
                             size='xs'
-                            color={LEVEL_COLOR[TEXT_LEVEL[level]]}
+                            color='secondary'
                             theme='light'
                           >
-                            {a.checks.text.levels[level]}
+                            {a.checks.text.translucent}
                           </Badge>
-                        )}
-                      </span>
-                    </li>
-                  );
-                }}
-              />
-            </ThemePanel>
-          );
-        })}
-      </ModeGroup>
-      <div className='tb:flex tb:flex-wrap tb:gap-8'>
-        <Badge
-          size='xs'
-          color='secondary'
-          theme='light'
-        >
-          {a.checks.text.threshold}
-        </Badge>
-      </div>
-    </div>
+                        </Tip>
+                      ) : (
+                        <Badge
+                          size='xs'
+                          color={LEVEL_COLOR[TEXT_LEVEL[level]]}
+                          theme='light'
+                        >
+                          {a.checks.text.levels[level]}
+                        </Badge>
+                      )}
+                    </span>
+                  </li>
+                );
+              }}
+            />
+          </ThemePanel>
+        );
+      })}
+    </ModeGroup>
   );
 };

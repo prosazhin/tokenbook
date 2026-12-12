@@ -45,32 +45,34 @@ const dictionary = {
             id: 'run',
             title: 'Первый запуск',
             steps: [
-              'Если пакет ещё не установлен, запустите `npm install tokenbook next react react-dom`.',
-              'В терминале из папки проекта запустите `npx tokenbook init`. В мастере задайте название и язык, затем выберите источник токенов.',
-              'Для следующих запусков используйте `npx tokenbook dev`. Откройте адрес из терминала. По умолчанию это `http://localhost:3000`.',
+              'Установите пакет в папке проекта командой `npm install tokenbook next react@19 react-dom@19`.',
+              'Если в проекте ещё нет `tokenbook.config.json`, запустите `npx tokenbook init`. Откройте адрес из терминала и выберите язык и источник токенов. Для настройки в терминале добавьте `--terminal`.',
+              'Если конфиг уже есть, выполните `npx tokenbook dev`. Откройте адрес из терминала. По умолчанию это `http://localhost:3000`.',
             ],
           },
           {
             id: 'folders',
-            title: 'Файлы проекта',
+            title: 'Где хранятся данные',
             list: [
-              '`tokenbook.config.json` хранит настройки и пути к файлам.',
-              '`tokens/` по умолчанию содержит JSON с токенами.',
-              '`rules/` по умолчанию содержит правила в Markdown.',
+              '`tokenbook.config.json` задаёт настройки и пути. Указывайте пути от папки с этим файлом.',
+              '`tokens/` содержит исходные токены. В стартовом проекте файлы тем лежат в `tokens/themes/`.',
+              '`rules/` хранит правила, `pages/` — страницы в Markdown, `tokenbook-changes/` — историю изменений.',
             ],
           },
           {
             id: 'result',
-            title: 'Документация проекта',
+            title: 'Как найти токен',
             text: [
-              'Откройте «Токены» и выберите токен. В карточке есть значения по темам, имя для CSS и ссылки на связанные токены.',
+              'Введите имя, CSS-переменную или значение в поиске. Для цвета или размера без точного совпадения посмотрите ближайшие варианты.',
+              'Откройте карточку, сравните значения по темам и скопируйте код. Стрелки ← и → открывают соседние карточки.',
             ],
           },
           {
             id: 'edit',
-            title: 'Локальная правка',
+            title: 'Как опубликовать правки',
             text: [
-              'Чтобы изменить токены, правила или настройки, запустите `tokenbook dev`. В статической сборке доступны только опубликованные материалы.',
+              'В режиме `dev` редактор сохраняет изменения в файлах проекта. Проверьте их в Git.',
+              'Выполните `npx tokenbook build` и загрузите содержимое `tokenbook-static/` на хостинг. На опубликованном сайте редактор недоступен.',
             ],
           },
         ],
@@ -81,10 +83,11 @@ const dictionary = {
         blocks: [
           {
             id: 'manage',
-            title: 'Создание, правка и удаление',
+            title: 'Как создать, изменить или удалить токен',
             text: [
               'На странице «Токены» нажмите «Создать токен». Укажите путь, например `space.card.gap`, тип, файл и значение.',
-              'Чтобы изменить или удалить токен, откройте его карточку и нажмите «Редактировать». Удаление убирает определения из базовых файлов и тем. Сначала замените ссылки на токен, в том числе в правилах и на страницах.',
+              'Для правки откройте карточку и нажмите «Редактировать». Базовое значение действует во всех темах, где у токена нет своего значения.',
+              'Перед удалением замените ссылки на токен в других токенах, правилах и на страницах. Кнопка «Удалить токен» удаляет его из базовых файлов и тем.',
             ],
           },
           {
@@ -106,24 +109,26 @@ const dictionary = {
           },
           {
             id: 'where',
-            title: 'Подключение файлов',
+            title: 'Как подключить JSON',
             text: [
-              'Положите базовый файл по пути из `source` в `tokenbook.config.json`. Стартовый конфиг ищет `tokens/*.json`. Если файл лежит в другом месте, добавьте его путь или шаблон в `source` и обновите страницу.',
+              'Откройте `tokenbook.config.json` и добавьте путь к файлу в `source`. Шаблон `tokens/*.json` подключает все JSON-файлы в папке `tokens/`, кроме вложенных папок.',
+              'Файлы с переопределениями подключайте отдельно в `themes`. Проверьте результат командой `npx tokenbook check`.',
             ],
           },
           {
             id: 'refs',
-            title: 'Ссылки на токены',
+            title: 'Как сослаться на другой токен',
             text: [
-              'Чтобы взять значение другого токена, укажите его путь в фигурных скобках, например `{color.blue.600}`. Tokenbook разрешает ссылки отдельно для каждой темы. Унаследованное значение меняйте в исходной группе.',
+              'Укажите в `$value` путь в фигурных скобках, например `{color.blue.600}`. Если цвет меняется в тёмной теме, токен по ссылке тоже меняется.',
+              'Чтобы взять одно поле значения, используйте `$ref` с JSON Pointer. Чтобы унаследовать группу, используйте `$extends`. Унаследованные значения меняйте в исходной группе.',
             ],
           },
           {
             id: 'themes',
-            title: 'Темы',
+            title: 'Как добавить тему',
             text: [
-              'Создайте файл темы с переопределениями. Используйте те же пути токенов, что в базовых файлах. Токены без переопределений сохраняют базовые значения.',
-              'Подключите файл в «Настройки → Темы». Если тем несколько, в меню появится переключатель.',
+              'Создайте файл с теми же путями токенов, что в базовом наборе. Укажите только значения, которые меняются в этой теме.',
+              'Откройте «Настройки → Оформление → Темы». Нажмите «Добавить тему», укажите имя и путь к файлу. Сохраните настройки и сравните значения в карточке токена.',
             ],
           },
           {
@@ -136,19 +141,20 @@ const dictionary = {
           },
           {
             id: 'import',
-            title: 'Импорт токенов',
+            title: 'Как импортировать токены',
             steps: [
-              'Откройте «Настройки → Импорт». Выберите формат, загрузите файл или вставьте его содержимое и нажмите «Показать результат». Для подключённой Figma нажмите «Получить из Figma».',
-              'Выберите папку. Чтобы новые файлы и темы появились на сайте, оставьте включённым «Подключить в конфиге».',
-              'Проверьте список и нажмите «Записать файлы». Если файл с таким именем уже есть, Tokenbook его пропустит. Чтобы выгрузить новую копию отдельно от текущих токенов, выберите другую папку и выключите подключение.',
+              'В «Настройках» откройте «Импорт». Выберите формат, загрузите файл или вставьте его содержимое. Нажмите «Показать результат». Для прямого импорта нажмите «Получить из Figma».',
+              'Выберите папку и проверьте список файлов. Оставьте «Подключить к проекту» включённым, чтобы добавить файлы и темы в конфиг.',
+              'Нажмите «Записать файлы». Tokenbook пропустит существующие файлы. Чтобы получить новую копию, выберите другую папку и отключите подключение к проекту.',
             ],
           },
           {
             id: 'check',
-            title: 'Проверка токенов',
+            title: 'Как проверить изменения',
             text: [
-              'Запустите `npx tokenbook check`, чтобы найти неверные типы, значения и ссылки. Используйте путь к файлу и имя токена из отчёта, чтобы найти ошибку.',
-              'Добавьте `--strict`, если в CI нужно останавливать проверку и при предупреждениях.',
+              'Запустите `npx tokenbook check`. В отчёте найдите путь к файлу и имя токена. Исправьте тип, значение или ссылку и повторите проверку.',
+              'Перед отправкой изменений выполните `npx tokenbook build --check`. Команда проверит токены и контраст, затем соберёт сайт во временной папке. Текущая сборка сохранится.',
+              'Добавьте `--strict` к любой из этих команд, чтобы предупреждения о токенах тоже останавливали проверку.',
             ],
           },
         ],
@@ -159,10 +165,10 @@ const dictionary = {
         blocks: [
           {
             id: 'add',
-            title: 'Добавление правила',
+            title: 'Как добавить правило',
             text: [
-              'Нажмите «Добавить правило» на странице «Правила» или в нужном разделе страницы «Токены». Выберите, к чему относится правило, напишите текст и сохраните его.',
-              'Если удобнее работать с файлами, добавьте Markdown в папку `rules/`.',
+              'Откройте «Правила» или нужный раздел на странице «Токены». Нажмите «Добавить правило», выберите раздел, группу или токен, напишите текст и сохраните.',
+              'Чтобы добавить правило вручную, создайте Markdown-файл в `rules/`.',
             ],
           },
           {
@@ -176,9 +182,9 @@ const dictionary = {
           },
           {
             id: 'write',
-            title: 'Текст правила',
+            title: 'Что написать в правиле',
             text: [
-              'Опишите действие и дайте пример. Используйте списки Markdown и ссылки вида `{color.fg.default}` для перехода к карточке токена.',
+              'Укажите, где применять токен и чем его можно заменить. Вставьте `{color.fg.default}` в текст Markdown, чтобы читатель мог открыть карточку. Внутри блока кода ссылка останется текстом.',
             ],
             code: `## Можно
 
@@ -196,10 +202,10 @@ const dictionary = {
         blocks: [
           {
             id: 'read',
-            title: 'Статусы проверок',
+            title: 'Как читать отчёт',
             list: [
-              '«Нарушение» — пара цветов не проходит проверку контраста. Исправьте значение и проверьте снова.',
-              '«Проверить» — найдена возможная проблема. Оцените её в интерфейсе.',
+              '«Нарушение» — контраст ниже порога. Исправьте пару цветов и повторите проверку.',
+              '«Проверить» — посмотрите, как токен используется в интерфейсе. Если выбор осознанный, оставьте значение.',
               '«В порядке» — проверка не нашла проблем.',
             ],
           },
@@ -220,9 +226,9 @@ const dictionary = {
           },
           {
             id: 'apca',
-            title: 'APCA',
+            title: 'Как сравнить APCA и WCAG',
             text: [
-              'APCA дополняет отчёт о контрасте текста. Раскройте «Для какого размера текста годится каждая пара», чтобы посмотреть ориентиры по размеру и насыщенности шрифта.',
+              'Найдите пару текста и фона. Сравните оценку APCA с результатом WCAG и проверьте, для каких размеров шрифта подходит пара. Если оценки расходятся, посмотрите текст в реальном интерфейсе.',
             ],
           },
           {
@@ -262,9 +268,10 @@ const dictionary = {
           },
           {
             id: 'usage',
-            title: 'Использование в коде',
+            title: 'Как найти токены в коде',
             text: [
-              'Укажите папки с кодом в блоке «Использование в коде» или в одноимённом разделе настроек. В отчёте будут CSS-переменные токенов, цвета в коде и размеры, совпадающие с токенами.',
+              'В «Настройках» откройте «Аудит → Использование в коде». Укажите папки относительно конфига и сохраните настройки. Для разовой проверки запустите `npx tokenbook usage ./src`.',
+              'Отчёт показывает ссылки на CSS-переменные, цвета в HEX и размеры в пикселях, совпадающие с токенами. Перед удалением токена проверьте, попали ли в поиск все нужные папки.',
             ],
           },
           {
@@ -276,9 +283,9 @@ const dictionary = {
           },
           {
             id: 'off',
-            title: 'Отключение проверки',
+            title: 'Как отключить проверку',
             text: [
-              'Откройте «Настройки → Проверки аудита», выключите нужную проверку и сохраните настройки. Изменение действует и для `tokenbook audit`.',
+              'Откройте «Настройки → Аудит → Проверки аудита». Выключите проверку и сохраните настройки. Команда `npx tokenbook audit` тоже пропустит её.',
             ],
           },
         ],
@@ -299,20 +306,20 @@ const dictionary = {
           },
           {
             id: 'update',
-            title: 'Обновление копий',
+            title: 'Как обновить копии файлов',
             text: [
-              'На странице «Контекст для ИИ» нажмите «Обновить копии». Чтобы выгрузить файлы в отдельную папку из терминала, запустите `npx tokenbook context --out docs-context`.',
-              'Для автообновления укажите вложенную папку, например `docs-context`. Включите «Обновлять копии после каждой правки» в «Настройки → Контекст для ИИ».',
-              'Если появилось предупреждение, правки уже сохранены. Проверьте путь и права на запись, затем нажмите «Обновить копии» ещё раз.',
+              'Редактор обновляет копии после сохранения токенов, правил, настроек и импорта. По умолчанию они лежат в папке сборки. Измените путь на странице «Контекст для ИИ» или на вкладке «Для ИИ» в настройках.',
+              'Если появилось предупреждение, правки уже сохранены. Проверьте путь и права на запись. Сохраните ручные правки отдельно, затем нажмите «Обновить копии». Кнопка перезаписывает выбранные файлы.',
+              'Для разовой выгрузки в другую папку выполните `npx tokenbook context --out docs-context`.',
             ],
           },
           {
             id: 'mcp',
-            title: 'Подключение по MCP',
+            title: 'Как подключить MCP',
             steps: [
-              'Включите сервер в «Настройки → MCP-сервер». Для локальной проверки запустите `npx tokenbook mcp --port 3100`.',
-              'Для публикации выполните `npx tokenbook build`, затем запустите `npx tokenbook start --port 8080` на хостинге с Node.js.',
-              'Скопируйте адрес MCP из терминала или со страницы «Контекст для ИИ». Укажите публичный адрес сервера в клиенте с поддержкой MCP по HTTP.',
+              'Откройте «Настройки → Для ИИ → MCP-сервер». Включите сервер и выберите инструменты. Для локальной проверки запустите `npx tokenbook mcp --port 3100`.',
+              'В клиенте с поддержкой MCP по HTTP укажите адрес из терминала. Попросите помощника найти токен по цвету или сравнить контраст в двух темах.',
+              'Для публикации выполните `npx tokenbook build`, затем `npx tokenbook start --port 8080` на сервере с Node.js. Оставьте на сервере конфиг и исходники. Если данные закрытые, ограничьте доступ на хостинге.',
             ],
           },
         ],
@@ -323,48 +330,58 @@ const dictionary = {
         blocks: [
           {
             id: 'project',
-            title: 'Проект, языки и темы',
+            title: 'Название, языки и темы',
             text: [
-              'В блоке «Проект» задайте название, описание, логотип и ссылки. В «Темах» подключите файлы с переопределениями. В «Файлах стилей» выберите форматы и пути для выгрузки.',
-              'В «Языках» выберите язык по умолчанию и включите дополнительные. Для своего перевода скачайте шаблон, переведите текст и загрузите файл.',
-              'Сохраните имена переменных и знак `#`. Укажите формы для своего языка, например `{count, plural, one {# токен} few {# токена} many {# токенов} other {# токена}}` для русского.',
+              'На вкладке «Основное» укажите название, описание и ссылки. В разделе «Языки» выберите основной язык и включите дополнительные. На вкладке «Оформление» настройте темы.',
+              'Для своего перевода скачайте шаблон, переведите значения и загрузите файл. Сохраните имена переменных и знак `#`. Для русского используйте формы `{count, plural, one {# токен} few {# токена} many {# токенов} other {# токена}}`.',
+            ],
+          },
+          {
+            id: 'generate',
+            title: 'Как сохранить файлы стилей',
+            steps: [
+              'На странице «CSS» выберите форматы. На вкладках можно посмотреть содержимое файлов.',
+              'Укажите путь от папки с `tokenbook.config.json`, например `styles/tokens.css`. Для просмотра без записи оставьте путь пустым.',
+              'Нажмите «Сохранить» на странице «CSS», чтобы записать файлы. На вкладке «Публикация» в настройках сохраняются только форматы и пути.',
             ],
           },
           {
             id: 'show',
-            title: 'Видимость на сайте',
+            title: 'Что увидят посетители',
             text: [
-              'Используйте блоки «Разделы токенов», «Страницы», «Карточка токена» и «Элементы сайта», чтобы настроить, что увидят посетители. Сохраните настройки и соберите сайт заново.',
+              'На вкладке «Публикация» выберите разделы токенов и страницы. На вкладке «Оформление» настройте меню и карточку токена. Сохраните настройки и соберите сайт заново.',
             ],
           },
           {
             id: 'import',
-            title: 'Импорт',
+            title: 'Как получить переменные из Figma',
             text: [
-              'Для импорта через API задайте `FIGMA_TOKEN` с правом `file_variables:read` в `.env.local` рядом с конфигом. Перезапустите `dev`. В блоке «Импорт» сохраните адрес или ключ файла и нажмите «Получить из Figma». Если API недоступен, импортируйте JSON переменных.',
+              'Добавьте `FIGMA_TOKEN` с правом `file_variables:read` в `.env.local` рядом с `tokenbook.config.json`. Перезапустите `npx tokenbook dev`.',
+              'На вкладке «Импорт» укажите адрес или ключ файла Figma. Сохраните настройки и нажмите «Получить из Figma». Если у вас нет доступа к API, загрузите JSON с переменными.',
             ],
           },
           {
             id: 'agents',
-            title: 'Код и ИИ',
+            title: 'Аудит и контекст для ИИ',
             text: [
-              'В «Использовании в коде» укажите папки для аудита. В «Контексте для ИИ» выберите файлы и их содержимое. В «MCP-сервере» настройте доступные инструменты.',
+              'На вкладке «Аудит» выберите проверки и укажите папки с кодом. На вкладке «Для ИИ» выберите файлы контекста, их содержимое и инструменты MCP.',
             ],
           },
           {
             id: 'save',
-            title: 'Сохранение правок',
+            title: 'Как сохранить изменения',
             text: [
-              'Нажмите «Сохранить». Если настройки не прошли проверку, исправьте причину из сообщения и попробуйте снова.',
-              'Если токен, правило или настройки изменились, пока форма была открыта, сохранение отклонится. Скопируйте свои правки и откройте форму заново.',
+              'Нажмите «Сохранить». Если проверка нашла ошибку, исправьте указанное поле и повторите попытку.',
+              'Если файл изменился, пока вы его редактировали, Tokenbook отклонит сохранение. Скопируйте черновик, откройте форму заново и перенесите правки в актуальную версию.',
             ],
           },
           {
             id: 'build',
-            title: 'Сборка сайта',
+            title: 'Как собрать и запустить сайт',
             text: [
-              'Запустите `npx tokenbook build` и загрузите папку сборки на статический хостинг. По умолчанию это `tokenbook-static/`. Другую папку задайте через `output` или `--out`. Для первой сборки нужна новая или пустая папка.',
-              'При повторной сборке Tokenbook сохраняет ручные файлы, например `CNAME`. Если ручной файл занимает путь нового файла сборки, перенесите его и повторите сборку.',
+              'Запустите `npx tokenbook build`. Загрузите содержимое `tokenbook-static/` на статический хостинг. Для другой папки задайте `output` или передайте `--out`.',
+              'Для первой сборки выберите пустую папку или папку с копиями контекста и файлом `.tokenbook-context`. При повторной сборке Tokenbook сохранит добавленные вручную файлы, например `CNAME`. Если пути совпали, перенесите свой файл и повторите сборку.',
+              'Для локального просмотра запустите `npx tokenbook start --host 127.0.0.1 --no-mcp`. Если при сборке указали `--out` или `--base-path`, повторите их при запуске.',
             ],
           },
           {
@@ -380,14 +397,14 @@ const dictionary = {
             id: 'hidden',
             title: 'Скрытые материалы',
             text: [
-              'Скрытые разделы токенов и отключённые встроенные страницы доступны в dev. Статическая сборка их исключает. Список Markdown-страниц задаётся отдельно в блоке «Страницы».',
+              'В режиме `dev` видны скрытые разделы и отключённые встроенные страницы. В сборку они не попадут. Список Markdown-страниц задайте отдельно в разделе «Страницы». Ограничить доступ к сайту можно на хостинге.',
             ],
           },
           {
             id: 'versions',
             title: 'Версии сайта и журнал изменений',
             text: [
-              'Для каждой версии соберите сайт в свою папку. Например, `npx tokenbook build --base-path /v1.2.0 --out tokenbook-static-v1.2.0`. Разместите сборку по этому адресу и добавьте ссылку в «Настройки → Версии сайта».',
+              'Для каждой версии соберите сайт в свою папку. Например, `npx tokenbook build --base-path /v1.2.0 --out tokenbook-static-v1.2.0`. Разместите сборку по этому адресу и добавьте ссылку в «Настройки → Основное → Версии сайта».',
               'Правка токенов в редакторе и импорт, изменивший токены сайта, добавляют записи в `tokenbook-changes/`. Для ручных изменений запустите `npx tokenbook diff --git HEAD --record` до коммита. Чтобы назвать запись, добавьте `--name 1.2.0`.',
             ],
           },
@@ -411,32 +428,34 @@ const dictionary = {
             id: 'run',
             title: 'First run',
             steps: [
-              'If the package is missing, run `npm install tokenbook next react react-dom`.',
-              'Run `npx tokenbook init` from your project folder. Enter a name, choose a language, and select a token source in the setup wizard.',
-              'Use `npx tokenbook dev` for later runs. Open the address shown in the terminal. The default is `http://localhost:3000`.',
+              'Install the package in your project with `npm install tokenbook next react@19 react-dom@19`.',
+              'If the project has no `tokenbook.config.json` yet, run `npx tokenbook init`. Open the URL printed in the terminal and choose a language and token source. Add `--terminal` to answer the questions in the terminal.',
+              'If you already have a configuration, run `npx tokenbook dev`. Open the URL printed in the terminal. The default is `http://localhost:3000`.',
             ],
           },
           {
             id: 'folders',
             title: 'Project files',
             list: [
-              '`tokenbook.config.json` stores settings and file paths.',
-              '`tokens/` is the default folder for token JSON files.',
-              '`rules/` is the default folder for Markdown rules.',
+              '`tokenbook.config.json` stores the settings and file paths. Enter paths relative to its directory.',
+              '`tokens/` contains the source tokens. The starter project puts theme files in `tokens/themes/`.',
+              'Use `rules/` for guidelines, `pages/` for Markdown pages, and `tokenbook-changes/` for the changelog.',
             ],
           },
           {
             id: 'result',
-            title: 'Project documentation',
+            title: 'Find a token',
             text: [
-              'Open Tokens and choose a token. Its card shows the value for each theme, the CSS name, and references to other tokens.',
+              'Search for a name, CSS variable, or value. If a color or size has no exact match, check the closest results.',
+              'Open a card to compare themes and copy code. Use ← and → to browse adjacent cards.',
             ],
           },
           {
             id: 'edit',
-            title: 'Local editing',
+            title: 'Publish your changes',
             text: [
-              'Run `tokenbook dev` to edit tokens, rules, or settings. The static build contains the published documentation.',
+              'In `dev`, the editor saves changes to project files. Review them in Git.',
+              'Run `npx tokenbook build` and upload the contents of `tokenbook-static/` to your host. The published site is read-only.',
             ],
           },
         ],
@@ -449,8 +468,9 @@ const dictionary = {
             id: 'manage',
             title: 'Create, edit, or delete a token',
             text: [
-              'On the Tokens page, select Create token. Enter a path such as `space.card.gap`, then choose the type, file, and value.',
-              'To change or delete a token, open its card and select Edit. Deletion removes definitions from base and theme files. Replace references to the token first, including those in rules and pages.',
+              'On the Tokens page, select Create token. Enter a path such as `space.card.gap`, then choose a type, file, and value.',
+              'Open a card and select Edit. The base value applies to every theme without an override.',
+              'Replace references in other tokens, guidelines, and pages before deleting a token. Delete token removes it from both base and theme files.',
             ],
           },
           {
@@ -472,24 +492,26 @@ const dictionary = {
           },
           {
             id: 'where',
-            title: 'Connect token files',
+            title: 'Connect JSON files',
             text: [
-              'Put the base file at a path matched by `source` in `tokenbook.config.json`. The starter config scans `tokens/*.json`. If a file is elsewhere, add its path or pattern to `source` and refresh the page.',
+              'Add the file path to `source` in `tokenbook.config.json`. The pattern `tokens/*.json` includes JSON files directly inside `tokens/` and skips subdirectories.',
+              'Add overrides separately under `themes`. Run `npx tokenbook check` to validate the result.',
             ],
           },
           {
             id: 'refs',
-            title: 'Token references',
+            title: 'Reference another token',
             text: [
-              'To use another token’s value, put its path in braces, for example `{color.blue.600}`. Tokenbook resolves references for each theme. Edit an inherited value in its source group.',
+              'Set `$value` to a path in braces, such as `{color.blue.600}`. If the color changes in the dark theme, the referencing token changes too.',
+              'Use `$ref` with a JSON Pointer to read a field within a value. Use `$extends` to inherit a group. Edit inherited values in the source group.',
             ],
           },
           {
             id: 'themes',
-            title: 'Themes',
+            title: 'Add a theme',
             text: [
-              'Create a theme file with overrides. Use the same token paths as in the base files. Tokens without overrides keep their base values.',
-              'Connect the file under Settings → Themes. When there is more than one theme, the site shows a switcher.',
+              'Use the same token paths as in the base set. Include only values that change in this theme.',
+              'Go to Settings → Appearance → Themes. Select Add theme, enter the name and file path, and save. Compare the values in a token card.',
             ],
           },
           {
@@ -504,17 +526,18 @@ const dictionary = {
             id: 'import',
             title: 'Import tokens',
             steps: [
-              'Open Settings → Import. Choose a format, upload a file or paste its contents, and select Show the result. If Figma is connected, select Get from Figma.',
-              'Choose a folder. To show the new files and themes on the site, leave Connect in the config enabled.',
-              'Review the list and select Write files. Tokenbook skips files that already exist. To export a new copy separately from the current tokens, choose another folder and turn off Connect in the config.',
+              'Go to Settings → Import. Choose a format, upload a file or paste its contents, and select Preview import. To import directly from Figma, select Get from Figma.',
+              'Choose a folder and review the file list. Leave Add to project on to include the new files and themes in the configuration.',
+              'Select Write files. Tokenbook skips existing files. To export a separate copy, choose a different folder and turn off Add to project.',
             ],
           },
           {
             id: 'check',
-            title: 'Validate tokens',
+            title: 'Validate changes',
             text: [
-              'Run `npx tokenbook check` to find invalid types, values, and references. Use the file path and token name in the report to locate the issue.',
-              'Add `--strict` to make warnings fail the check in CI.',
+              'Run `npx tokenbook check`. Find the file and token in the report. Correct the type, value, or reference and run the check again.',
+              'Before pushing, run `npx tokenbook build --check` to validate tokens, check contrast, and test the build in a temporary directory. The current build stays in place.',
+              'Add `--strict` to either command to fail on token validation warnings too.',
             ],
           },
         ],
@@ -527,8 +550,8 @@ const dictionary = {
             id: 'add',
             title: 'Add a rule',
             text: [
-              'Select Add rule on the Guidelines page or in the relevant section of the Tokens page. Choose a target, write the rule, and save it.',
-              'To work with files, add a Markdown file to `rules/`.',
+              'Open Guidelines or a section on the Tokens page. Select Add rule, choose a section, group, or token, write the rule, and save.',
+              'To add a rule by hand, create a Markdown file in `rules/`.',
             ],
           },
           {
@@ -542,9 +565,9 @@ const dictionary = {
           },
           {
             id: 'write',
-            title: 'Rule text',
+            title: 'Write a rule',
             text: [
-              'Describe the action and give an example. Use Markdown lists and references such as `{color.fg.default}` to link to a token card.',
+              'Explain when to use the token and what to use instead. Include `{color.fg.default}` in Markdown to link to the card. References inside code blocks remain plain text.',
             ],
             code: `## Do
 
@@ -562,11 +585,11 @@ const dictionary = {
         blocks: [
           {
             id: 'read',
-            title: 'Check statuses',
+            title: 'Read the report',
             list: [
-              'Violation means a color pair failed a contrast check. Update the value and check again.',
-              'Review means a possible issue. Check it in the interface.',
-              'Fine means the check found no issues.',
+              'Violation means the contrast is below the threshold. Adjust the colors and run the check again.',
+              'Review means you should check how the token is used in the interface. Keep the value if it serves its purpose.',
+              'Passed means the check found no issues.',
             ],
           },
           {
@@ -586,9 +609,9 @@ const dictionary = {
           },
           {
             id: 'apca',
-            title: 'APCA',
+            title: 'Compare APCA and WCAG',
             text: [
-              'APCA adds guidance to the text contrast report. Open “Which text size each pair is good for” for guidance on font size and weight.',
+              'Find the text and background pair. Compare APCA with WCAG and check which font sizes suit the pair. If the results differ, inspect the text in the actual interface.',
             ],
           },
           {
@@ -628,9 +651,10 @@ const dictionary = {
           },
           {
             id: 'usage',
-            title: 'Usage in code',
+            title: 'Find tokens in code',
             text: [
-              'Set the code folders in the Usage in code block or in Settings → Usage in code. The report lists token CSS variables, hard-coded colors, and hard-coded sizes that match tokens.',
+              'Go to Settings → Audit → Usage in code. Enter folders relative to the configuration file and save. For a one-time scan, run `npx tokenbook usage ./src`.',
+              'The report shows CSS variable references, hex colors, and pixel sizes that match tokens. Before removing a token, check that the scan included all relevant folders.',
             ],
           },
           {
@@ -644,7 +668,7 @@ const dictionary = {
             id: 'off',
             title: 'Turn off a check',
             text: [
-              'Open Settings → Audit checks, switch off the check, and save. This also applies to `tokenbook audit`.',
+              'Go to Settings → Audit → Audit checks. Turn off the check and save. The `npx tokenbook audit` command will skip it too.',
             ],
           },
         ],
@@ -665,20 +689,20 @@ const dictionary = {
           },
           {
             id: 'update',
-            title: 'Update context copies',
+            title: 'Update file copies',
             text: [
-              'On the AI context page, select Update copies. To export files to a separate folder from the terminal, run `npx tokenbook context --out docs-context`.',
-              'To update copies automatically, set a subfolder such as `docs-context`. Turn on Update the copies after every edit in Settings → AI context.',
-              'If you see a warning, your edits are saved. Check the folder path and write permissions, then select Update copies again.',
+              'The editor updates copies when you save tokens, guidelines, settings, or an import. By default, copies go in the build directory. Change the path on the AI context page or in Settings → AI.',
+              'If a warning appears, your edits are already saved. Check the path and write permissions. Back up any manual edits before selecting Update copies. This replaces the selected files.',
+              'For a one-time export to another directory, run `npx tokenbook context --out docs-context`.',
             ],
           },
           {
             id: 'mcp',
-            title: 'Connect over MCP',
+            title: 'Connect an MCP client',
             steps: [
-              'Enable the server in Settings → MCP server. To test it locally, run `npx tokenbook mcp --port 3100`.',
-              'To publish it, run `npx tokenbook build`, then run `npx tokenbook start --port 8080` on a Node.js host.',
-              'Get the MCP URL from the terminal or the AI context page. Enter the public server URL in a client that supports MCP over HTTP.',
+              'Go to Settings → AI → MCP server. Enable the server and choose the tools. Run `npx tokenbook mcp --port 3100` for a local test.',
+              'Enter the URL from the terminal in a client that supports MCP over HTTP. Ask the assistant to find a token by color or compare contrast across themes.',
+              'To publish, run `npx tokenbook build`, then `npx tokenbook start --port 8080` on a Node.js host. Keep the config and source files on the server. Restrict access on your host if the data is private.',
             ],
           },
         ],
@@ -689,48 +713,58 @@ const dictionary = {
         blocks: [
           {
             id: 'project',
-            title: 'Project, languages, and themes',
+            title: 'Site name, languages, and themes',
             text: [
-              'Set the name, description, logo, and links under Project. Connect override files under Themes. Select export formats and paths under Style files.',
-              'Under Languages, choose the default language and enable others. To add a translation, download the template, translate the text, and upload the file.',
-              'Keep variable names and the `#` sign. Supply the plural forms for your language, for example `{count, plural, one {# token} other {# tokens}}` for English.',
+              'On the General tab, enter a name, description, and links. In Languages, choose the default language and enable additional languages. Set up themes on the Appearance tab.',
+              'For a custom translation, download the template, translate the values, and upload the file. Keep variable names and `#` intact. For English, use `{count, plural, one {# token} other {# tokens}}`.',
+            ],
+          },
+          {
+            id: 'generate',
+            title: 'Save style files',
+            steps: [
+              'Open CSS and select the formats you need. Use the tabs to preview each file.',
+              'Enter a path relative to `tokenbook.config.json`, such as `styles/tokens.css`. Leave the path empty for preview only.',
+              'Select Save on the CSS page to write the files. Settings → Publishing only saves the formats and paths.',
             ],
           },
           {
             id: 'show',
-            title: 'Site visibility',
+            title: 'Choose what visitors see',
             text: [
-              'Use Token sections, Pages, Token card, and Site elements to choose what visitors see. Save the settings and rebuild the site.',
+              'Choose token sections and pages on the Publishing tab. Configure the menu and token card on the Appearance tab. Save the settings and rebuild the site.',
             ],
           },
           {
             id: 'import',
-            title: 'Import',
+            title: 'Import Figma variables',
             text: [
-              'To import over the API, set `FIGMA_TOKEN` with the `file_variables:read` scope in `.env.local` next to the config. Restart `dev`. Under Import, save the file URL or key and select Get from Figma. If the API is unavailable, import the variables JSON.',
+              'Set `FIGMA_TOKEN` with the `file_variables:read` scope in `.env.local` next to `tokenbook.config.json`. Restart `npx tokenbook dev`.',
+              'On the Import tab, enter the Figma file URL or key. Save the settings and select Get from Figma. If you cannot access the API, upload a variables JSON file.',
             ],
           },
           {
             id: 'agents',
-            title: 'Code and AI',
+            title: 'Audit and AI context',
             text: [
-              'Set the audit folders under Usage in code. Choose files and their contents under AI context. Select the available tools under MCP server.',
+              'On the Audit tab, choose checks and folders to scan. On the AI tab, choose context files, the data to include, and the MCP tools to enable.',
             ],
           },
           {
             id: 'save',
             title: 'Save changes',
             text: [
-              'Select Save. If the settings fail validation, fix the issue in the message and try again.',
-              'If someone changes the token, rule, or settings while the form is open, Tokenbook rejects the save. Copy your edits and reopen the form.',
+              'Select Save. If validation fails, correct the field named in the message and try again.',
+              'If the file changed while you were editing, Tokenbook rejects the save. Copy your draft, reopen the form, and apply your changes to the latest version.',
             ],
           },
           {
             id: 'build',
-            title: 'Build the site',
+            title: 'Build and serve the site',
             text: [
-              'Run `npx tokenbook build` and upload the build directory to a static host. The default is `tokenbook-static/`. Set a different directory with `output` or `--out`. Use a new or empty directory for the first build.',
-              'Rebuilds preserve manually added files such as `CNAME`. If a manual file occupies a path the build needs, move it and run the build again.',
+              'Run `npx tokenbook build`. Upload the contents of `tokenbook-static/` to a static host. To choose another directory, set `output` or pass `--out`.',
+              'Start with an empty directory or one containing context copies and `.tokenbook-context`. Rebuilds preserve files you added, such as `CNAME`. If a path conflicts with the build, move your file and try again.',
+              'To preview locally, run `npx tokenbook start --host 127.0.0.1 --no-mcp`. If you built with `--out` or `--base-path`, pass the same options when starting the server.',
             ],
           },
           {
@@ -746,14 +780,14 @@ const dictionary = {
             id: 'hidden',
             title: 'Hidden content',
             text: [
-              'Hidden token sections and disabled built-in pages remain available in dev. The static build excludes them. Set the Markdown page files separately under Pages.',
+              'In `dev`, you can still see hidden sections and disabled built-in pages. The build excludes them. Choose Markdown pages separately under Pages. To limit who can visit the site, configure access on your host.',
             ],
           },
           {
             id: 'versions',
             title: 'Site versions and the changelog',
             text: [
-              'Build each version into its own directory. For example, run `npx tokenbook build --base-path /v1.2.0 --out tokenbook-static-v1.2.0`. Host the build at that path and add its URL under Settings → Site versions.',
+              'Build each version into its own directory. For example, run `npx tokenbook build --base-path /v1.2.0 --out tokenbook-static-v1.2.0`. Host the build at that path and add its URL under Settings → General → Site versions.',
               'Editor changes and imports that change site tokens add entries to `tokenbook-changes/`. For changes made by hand, run `npx tokenbook diff --git HEAD --record` before committing. Add `--name 1.2.0` to name the entry.',
             ],
           },

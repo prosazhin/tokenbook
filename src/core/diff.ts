@@ -134,28 +134,32 @@ export function diffModels(
 
 // ─── Markdown ────────────────────────────────────────────────────────────────
 
-const cell = (value: string) => value.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+const cell = (value: string) => value.replace(/\|/g, '\\|').replace(/\r\n?|\n/g, ' ');
 const show = (value?: DiffValue) =>
-  value ? `\`${cell(value.css)}\`${value.ref ? ` ← ${value.ref}` : ''}` : '—';
+  value ? `\`${cell(value.css)}\`${value.ref ? ` ← ${cell(value.ref)}` : ''}` : '—';
 
 const tokenTable = (tokens: DiffToken[]) => {
   const all = [...new Set(tokens.flatMap((token) => Object.keys(token.values)))];
   // Значения не зависят от темы — одна колонка вместо повторов.
-  const flat = tokens.every((token) =>
-    Object.values(token.values).every((value, _, list) => same(value, list[0]))
+  const flat = tokens.every(
+    (token) =>
+      Object.keys(token.values).length === all.length &&
+      Object.values(token.values).every((value, _, list) => same(value, list[0]))
   );
-  const head = ['Token', 'CSS variable', ...(flat ? ['Value'] : all)];
+  const head = ['Token', 'CSS variable', ...(flat ? ['Value'] : all.map(cell))];
   return [
     `| ${head.join(' | ')} |`,
     `| ${head.map(() => '---').join(' | ')} |`,
     ...tokens.map(
       (token) =>
         `| ${[
-          token.id,
-          `\`${token.cssVar}\``,
+          cell(token.id),
+          `\`${cell(token.cssVar)}\``,
           ...(flat
             ? [show(Object.values(token.values)[0])]
-            : all.map((mode) => show(token.values[mode]))),
+            : all.map((mode) =>
+                show(Object.hasOwn(token.values, mode) ? token.values[mode] : undefined)
+              )),
         ].join(' | ')} |`
     ),
   ];
@@ -165,11 +169,12 @@ const tokenTable = (tokens: DiffToken[]) => {
 export function formatDiffMarkdown(diff: TokenDiff, level = 1): string {
   const name = (side: TokenDiff['from']) => side.label ?? side.title;
   const heading = '#'.repeat(level);
-  const title = diff.name ?? diff.recordedAt?.slice(11, 19);
+  const title =
+    diff.name ||
+    diff.recordedAt?.slice(11, 19) ||
+    `Token changes: ${name(diff.from)} → ${name(diff.to)}`;
   const lines = [
-    title
-      ? `${heading} ${title}${diff.date ? ` (${diff.date})` : ''}`
-      : `${heading} Token changes: ${name(diff.from)} → ${name(diff.to)}`,
+    `${heading} ${title}${diff.date ? ` (${diff.date})` : ''}`,
     '',
     `${diff.added.length} added, ${diff.removed.length} removed, ${diff.changed.length} changed · ${diff.from.count} → ${diff.to.count} tokens`,
   ];
@@ -193,18 +198,20 @@ export function formatDiffMarkdown(diff: TokenDiff, level = 1): string {
     );
     for (const token of diff.changed) {
       if (token.type) {
-        lines.push(`| ${token.id} | type | \`${token.type.before}\` | \`${token.type.after}\` |`);
+        lines.push(
+          `| ${cell(token.id)} | type | \`${cell(token.type.before)}\` | \`${cell(token.type.after)}\` |`
+        );
       }
       if (token.deprecated) {
         const state = (value: string | boolean) =>
           value === false ? 'no' : value === true ? 'yes' : `yes: ${cell(value)}`;
         lines.push(
-          `| ${token.id} | deprecated | ${state(token.deprecated.before)} | ${state(token.deprecated.after)} |`
+          `| ${cell(token.id)} | deprecated | ${state(token.deprecated.before)} | ${state(token.deprecated.after)} |`
         );
       }
       if (token.description) {
         lines.push(
-          `| ${token.id} | description | ${cell(token.description.before ?? '—')} | ${cell(token.description.after ?? '—')} |`
+          `| ${cell(token.id)} | description | ${cell(token.description.before ?? '—')} | ${cell(token.description.after ?? '—')} |`
         );
       }
       for (const change of token.changes) {
@@ -214,7 +221,7 @@ export function formatDiffMarkdown(diff: TokenDiff, level = 1): string {
             ? `${change.mode} (resolved value changed)`
             : change.mode;
         lines.push(
-          `| ${token.id} | ${label} | ${show(change.before)}${change.type ? ` (${cell(change.type.before)})` : ''} | ${show(change.after)}${change.type ? ` (${cell(change.type.after)})` : ''} |`
+          `| ${cell(token.id)} | ${cell(label)} | ${show(change.before)}${change.type ? ` (${cell(change.type.before)})` : ''} | ${show(change.after)}${change.type ? ` (${cell(change.type.after)})` : ''} |`
         );
       }
     }

@@ -57,7 +57,7 @@ export const renderPage = (
     const path = hrefs.get(id);
     if (!path) return null;
     const slash = links.trailingSlash && !path.endsWith('/') ? '/' : '';
-    return `[\`${id}\`](${links.basePath ?? ''}${path}${slash}?token=${encodeURIComponent(id)})`;
+    return `[\`${id}\`](${links.basePath ?? ''}${path}${slash}?token=${encodeURIComponent(id).replaceAll('(', '%28').replaceAll(')', '%29')})`;
   });
   return marked.parse(setHeadingLevel(text, 2), { async: false });
 };
@@ -74,7 +74,7 @@ export const renderRule = (
     const path = hrefs.get(id);
     if (!path) return null;
     const slash = links.trailingSlash && !path.endsWith('/') ? '/' : '';
-    return `[\`${id}\`](${links.basePath ?? ''}${path}${slash}?token=${encodeURIComponent(id)})`;
+    return `[\`${id}\`](${links.basePath ?? ''}${path}${slash}?token=${encodeURIComponent(id).replaceAll('(', '%28').replaceAll(')', '%29')})`;
   });
   return marked.parse(setHeadingLevel(text, 3), { async: false });
 };

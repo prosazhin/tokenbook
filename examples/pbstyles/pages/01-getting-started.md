@@ -4,6 +4,6 @@ pbstyles задаёт палитру, типографику, размеры и 
 
 1. Откройте {component.button.fill}. Переключите тему и проследите цепочку до {color.primary.300}. В карточке доступны код, ссылки и запись об изменении токена.
 2. Сравните обводку {component.button.outline}, градиент {component.banner.background} и переход {motion.transition.fade}. Кнопка наследует обводку и скругление от `component.frame` через `$extends`. Скругление {component.frame.radius} ссылается на значение шкалы через `$ref`. Для устаревшего {component.button.legacyFill} карточка подскажет замену.
-3. Откройте «Аудит». В проверке «Использование» найдите {component.button.radius}. Правила для кнопки лежат в `rules/component.button.md`, а её CSS — в `src/button.css` рядом с конфигом.
+3. Откройте «Аудит». В проверке «Использование в коде» найдите {component.button.radius}. Правила для кнопки лежат в `rules/component.button.md`, а её CSS — в `src/button.css` рядом с конфигом.
 
 В поиске попробуйте `component.button`, `#2563eb` и `15px`. Для значения, которого нет в наборе, Tokenbook покажет ближайшие токены.

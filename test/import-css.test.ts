@@ -180,3 +180,37 @@ describe('tokens from CSS', () => {
     });
   });
 });
+
+it('preserves values across CSS layers, units, angles and fallback expressions', () => {
+  const [base] = fromCss([
+    `@layer tokens { :root {
+    --gap: +1.2e1PX; --time: 50MS; --font: "A, B", sans-serif;
+    --tint: hsl(.5turn 50% 25%); --lab: oklab(50% 25% -25%);
+    --brand: oklch(60% 50% 200grad); --red: rgb(300 -1 0 / 150%);
+    --fallback: var(--missing, 4px); --ease: cubic-bezier(0,,0,1);
+    --invalid: rgb(0 0 0 / oops);
+  }}`,
+  ]).bases;
+  assert.deepEqual(base.gap, { $type: 'dimension', $value: { value: 12, unit: 'px' } });
+  assert.deepEqual(base.time, { $type: 'duration', $value: { value: 50, unit: 'ms' } });
+  assert.deepEqual(base.font, { $type: 'fontFamily', $value: ['A, B', 'sans-serif'] });
+  assert.deepEqual(base.tint, {
+    $type: 'color',
+    $value: { colorSpace: 'hsl', components: [180, 50, 25] },
+  });
+  assert.deepEqual(base.lab, {
+    $type: 'color',
+    $value: { colorSpace: 'oklab', components: [0.5, 0.1, -0.1] },
+  });
+  assert.deepEqual(base.brand, {
+    $type: 'color',
+    $value: { colorSpace: 'oklch', components: [0.6, 0.2, 180] },
+  });
+  assert.deepEqual(base.red, {
+    $type: 'color',
+    $value: { colorSpace: 'srgb', components: [1, 0, 0] },
+  });
+  assert.deepEqual(base.fallback, { $value: 'var(--missing, 4px)' });
+  assert.deepEqual(base.ease, { $value: 'cubic-bezier(0,,0,1)' });
+  assert.deepEqual(base.invalid, { $value: 'rgb(0 0 0 / oops)' });
+});

@@ -47,7 +47,7 @@ const SectionBlock = ({
     return Object.hasOwn(findings, token.id) ? [findings[token.id]] : [];
   });
   // Правила раздела и его корневых групп (`color`, `font`) — под заголовком; в режиме правки у раздела
-  // без правила рядом с заголовком есть кнопка «Добавить».
+  // в заголовке доступны создание токена и добавление правила.
   const rules = [...new Set([section.id, ...section.groups.map((group) => group.id)])].filter(
     (key) => Object.hasOwn(model.rules, key)
   );
@@ -66,11 +66,16 @@ const SectionBlock = ({
               copiedLabel={t.linkCopied}
             />
           </h2>
-          <RuleAdd
-            model={model}
-            ruleKey={section.id}
-            choices={ruleTargets(section).map((key) => ({ key, title: key }))}
-          />
+          {model.preview && (
+            <div className='tb:flex tb:flex-wrap tb:items-center tb:gap-8'>
+              <RuleAdd
+                model={model}
+                ruleKey={section.id}
+                choices={ruleTargets(section).map((key) => ({ key, title: key }))}
+              />
+              <TokenCreateButton />
+            </div>
+          )}
         </div>
         {section.description && (
           <p className='tb:text-t16 tb:text-text-primary tb:max-w-680'>{section.description}</p>
@@ -160,7 +165,7 @@ const TokensPage = ({ model, route, links, cardSource, t }: TokensPageProps) => 
     <article className='tb:flex tb:flex-col tb:gap-y-64'>
       <PageHeader
         title={t.styles}
-        action={model.preview ? <TokenCreateButton /> : undefined}
+        action={model.preview && model.sections.length === 0 ? <TokenCreateButton /> : undefined}
         help={{ topic: 'tokens' }}
       />
 

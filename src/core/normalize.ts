@@ -61,9 +61,8 @@ export function isLegacyToken(node: Json): boolean {
   if (
     isObject(value) &&
     (Object.hasOwn(value, '$value') ||
-      (typeof (node.type ?? node.$type) !== 'string' &&
-        ((Object.hasOwn(value, 'value') && typeof (value.type ?? value.$type) === 'string') ||
-          hasDollarValue(value, false))))
+      (Object.hasOwn(value, 'value') && typeof (value.type ?? value.$type) === 'string') ||
+      (typeof (node.type ?? node.$type) !== 'string' && hasDollarValue(value, false)))
   )
     return false;
   return !Object.entries(node).some(
@@ -80,7 +79,7 @@ export const hasLegacyTokens = (tree: Json): boolean =>
 
 /** Ссылки Style Dictionary заканчиваются на `.value`: `{color.brand.value}` → `{color.brand}`. */
 function legacyRefs(value: unknown): unknown {
-  if (typeof value === 'string') return value.replace(/\{([^{}]+)\.value\}/g, '{$1}');
+  if (typeof value === 'string') return value.replace(/^\{([^{}]+)\.value\}$/, '{$1}');
   if (Array.isArray(value)) return value.map(legacyRefs);
   if (isObject(value)) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, legacyRefs(v)]));
@@ -89,8 +88,8 @@ function legacyRefs(value: unknown): unknown {
 }
 
 const HEX = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const DIMENSION = /^(-?(?:\d+\.?\d*|\.\d+))(px|rem)$/;
-const DURATION = /^((?:\d+\.?\d*|\.\d+))(ms|s)$/;
+const DIMENSION = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|rem)$/i;
+const DURATION = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(ms|s)$/i;
 
 /** Свой ключ объекта даже для `__proto__`: обычное присваивание сменило бы прототип и потеряло группу. */
 const put = (target: Json, key: string, value: unknown) =>
@@ -122,14 +121,16 @@ export function colorFromHex(value: string): Json | null {
 /** `16px`, `1.5rem` → размер DTCG. */
 export function dimensionFromString(value: string): Json | null {
   const match = DIMENSION.exec(value.trim());
-  return match ? { value: Number(match[1]), unit: match[2] } : null;
+  return match && Number.isFinite(Number(match[1]))
+    ? { value: Number(match[1]), unit: match[2].toLowerCase() }
+    : null;
 }
 
 /** Строка, которую можно прочитать как цвет или размер, → объект DTCG; тип берётся с токена или из вида строки. */
 function normalizeValue(type: string | undefined, value: unknown) {
   if (typeof value !== 'string') return { type, value };
   if (type === 'color' || type === undefined) {
-    const color = colorFromHex(value);
+    const color = colorFromHex(value.trim());
     if (color) return { type: 'color', value: color };
   }
   if (type === 'dimension') {
@@ -139,7 +140,8 @@ function normalizeValue(type: string | undefined, value: unknown) {
   if (type === 'duration') {
     // `200ms`, `0.2s` из Style Dictionary и Tokens Studio.
     const match = DURATION.exec(value.trim());
-    if (match) return { type, value: { value: Number(match[1]), unit: match[2] } };
+    if (match && Number.isFinite(Number(match[1])))
+      return { type, value: { value: Number(match[1]), unit: match[2].toLowerCase() } };
   }
   return { type, value };
 }
@@ -150,6 +152,8 @@ function renameRefs(
   groupTokens: Set<string>,
   member?: string
 ): unknown {
+  if (member?.startsWith('$') && !['$value', '$ref', '$extends', '$root'].includes(member))
+    return value;
   if (typeof value === 'string') {
     if (member === '$ref' || member === '$extends') {
       const path = jsonPointer(value);
@@ -163,8 +167,12 @@ function renameRefs(
       }
     }
     return value.replace(
-      /\{([^{}]+)\}/g,
-      (_, inner: string) => `{${inner.split(separator).join('.')}}`
+      /^\{([^{}]+)\}$/,
+      (_, inner: string) =>
+        `{${inner
+          .split('.')
+          .flatMap((key) => key.split(separator).filter(Boolean))
+          .join('.')}}`
     );
   }
   if (Array.isArray(value)) return value.map((item) => renameRefs(item, separator, groupTokens));
@@ -202,17 +210,21 @@ function setPath(tree: Json, path: string[], node: unknown) {
  * Файл в DTCG остаётся как есть, кроме строковых цветов и размеров.
  */
 export function normalizeTokens(tree: Json, options: NormalizeOptions = {}): Json {
-  const legacy = !hasDollarValue(tree);
+  const legacy = !hasDollarValue(tree) && hasLegacyTokens(tree);
   const separator = options.nameSeparator;
   let changed = false;
 
   const walk = (node: Json, inherited: string | undefined): Json => {
-    const type = typeof node.$type === 'string' ? node.$type : inherited;
+    const groupType = node.$type ?? (legacy ? node.type : undefined);
+    const type = typeof groupType === 'string' ? groupType : inherited;
     const out: Json = {};
     for (const [key, child] of Object.entries(node)) {
       if (!isObject(child)) {
         // `type` группы в старом формате — тип для всех токенов внутри.
-        put(out, key, child);
+        if (legacy && key === 'type' && typeof child === 'string' && !('$type' in node)) {
+          put(out, '$type', child);
+          changed = true;
+        } else put(out, key, child);
         continue;
       }
       let token: Json = child;
@@ -255,6 +267,7 @@ export function normalizeTokens(tree: Json, options: NormalizeOptions = {}): Jso
   // Плоские имена → вложенные группы: тип и описание групп не трогаем, токены переносим по пути.
   const nested: Json = {};
   const tokenPaths = new Map<string, string[]>();
+  const names = new Set<string>();
   const spread = (node: Json, path: string[], source: string[]) => {
     for (const [key, child] of Object.entries(node)) {
       if (key.startsWith('$')) {
@@ -264,13 +277,26 @@ export function normalizeTokens(tree: Json, options: NormalizeOptions = {}): Jso
       if (!isObject(child)) continue;
       const here = [...path, ...key.split(separator).filter(Boolean)];
       const original = [...source, key];
+      if (here.some((part) => part.startsWith('$')))
+        throw new Error(`Reserved name after splitting ${original.join('.')}`);
+      if (here.length === path.length)
+        throw new Error(`Empty token name after splitting ${original.join('.')}`);
       if ('$value' in child) {
+        const name = JSON.stringify(here);
+        if (names.has(name)) throw new Error(`Duplicate token after splitting: ${here.join('.')}`);
+        names.add(name);
         tokenPaths.set(JSON.stringify(original), here);
         setPath(nested, here, child);
       } else {
         spread(child, here, original);
         // Метаданные группы (`$type`, `$description`) лежат в самой группе.
         for (const [meta, value] of Object.entries(child)) {
+          if (meta === '$root') {
+            const name = JSON.stringify(here);
+            if (names.has(name))
+              throw new Error(`Duplicate token after splitting: ${here.join('.')}`);
+            names.add(name);
+          }
           if (meta.startsWith('$') && meta !== '$value') {
             setPath(nested, [...here, meta], value);
           }

@@ -232,3 +232,9 @@ describe('contrast pairs', () => {
     assert.equal(warning.results.dark.aaa, true);
   });
 });
+
+it('skips malformed colors instead of reporting a contrast ratio', () => {
+  for (const css of ['color(srgb 1 0 0 1)', 'color(srgb 1 0 0 / )', 'oklab(50x% 0 0)']) {
+    assert.equal(parseColor(css), null, css);
+  }
+});

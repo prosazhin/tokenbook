@@ -2,6 +2,7 @@
 // Формат плагина Tokens Studio for Figma → токены DTCG. Наборы (sets) становятся отдельными файлами.
 // Не переносится то, чему нет точного соответствия в DTCG: об этом сообщают предупреждения.
 
+import { parseSrgb } from './contrast.ts';
 import { validateValue } from './check.ts';
 
 type Json = Record<string, unknown>;
@@ -25,25 +26,10 @@ const DIMENSIONS = new Set([
 /** `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(a)(…)` → цвет DTCG; иначе `null`. */
 function color(value: unknown) {
   if (typeof value !== 'string') return null;
-  let channels: number[] | null = null;
-  let alpha = 1;
-  const hex = value.trim().match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i)?.[1];
-  if (hex) {
-    const full = hex.length <= 4 ? [...hex].map((char) => char + char).join('') : hex;
-    channels = [0, 2, 4].map((index) => parseInt(full.slice(index, index + 2), 16));
-    if (full.length === 8) alpha = parseInt(full.slice(6, 8), 16) / 255;
-  } else {
-    const rgb = value
-      .trim()
-      .match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*(?:[/,]\s*([\d.]+%?))?\s*\)$/i);
-    if (rgb) {
-      channels = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
-      if (rgb[4] !== undefined) {
-        alpha = rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : Number(rgb[4]);
-      }
-    }
-  }
-  if (!channels || channels.some((channel) => channel > 255) || alpha < 0 || alpha > 1) return null;
+  const parsed = parseSrgb(value, true);
+  if (!parsed) return null;
+  const [r, g, b, alpha] = parsed;
+  const channels = [r, g, b];
   return {
     colorSpace: 'srgb',
     components: channels.map((channel) => Number((channel / 255).toFixed(4))),
@@ -54,10 +40,13 @@ function color(value: unknown) {
 
 /** `16`, `"16"`, `"16px"`, `"1rem"` → размер DTCG; число без единицы — px. */
 function dimension(value: unknown) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
   const match = String(value)
     .trim()
     .match(/^(-?\d*\.?\d+)\s*(px|rem)?$/);
-  return match ? { value: Number(match[1]), unit: match[2] ?? 'px' } : null;
+  return match && Number.isFinite(Number(match[1]))
+    ? { value: Number(match[1]), unit: match[2] ?? 'px' }
+    : null;
 }
 
 const PERCENT = /^(-?\d*\.?\d+)\s*%$/;
@@ -81,7 +70,11 @@ function convert(
       typography: 'typography',
       border: 'border',
     };
-    const result = DIMENSIONS.has(type) ? 'dimension' : known[type];
+    const result = DIMENSIONS.has(type)
+      ? 'dimension'
+      : Object.hasOwn(known, type)
+        ? known[type]
+        : undefined;
     return result ? { type: result, value: value.trim() } : `type "${type}" is not supported`;
   }
   if (typeof value === 'string' && value.includes('{')) {
@@ -100,11 +93,17 @@ function convert(
       ? { type: 'dimension', value: converted }
       : `cannot read size ${JSON.stringify(value)}`;
   }
+  if (
+    ['opacity', 'number', 'fontWeights', 'lineHeights'].includes(type) &&
+    typeof value !== 'number' &&
+    typeof value !== 'string'
+  )
+    return 'expected a number or a string';
   if (type === 'opacity' || type === 'number') {
-    const percent = String(value).match(PERCENT);
+    const percent = String(value).trim().match(PERCENT);
     const number = percent ? Number(percent[1]) / 100 : Number(value);
     return Number.isFinite(number) && String(value).trim() !== ''
-      ? { type: 'number', value: type === 'opacity' || percent ? number : Number(value) }
+      ? { type: 'number', value: number }
       : `cannot read number ${JSON.stringify(value)}`;
   }
   if (type === 'fontFamilies' && typeof value === 'string') {
@@ -122,14 +121,20 @@ function convert(
       : `font weight ${JSON.stringify(value)} is not a number or a DTCG weight name`;
   }
   if (type === 'lineHeights') {
-    const percent = String(value).match(PERCENT);
+    const percent = String(value).trim().match(PERCENT);
     if (percent) return { type: 'number', value: Number(percent[1]) / 100 };
     const number = Number(value);
     if (Number.isFinite(number) && number > 0 && number <= 4)
       return { type: 'number', value: number };
     const size = dimension(siblings.fontSize);
     const px = dimension(value);
-    if (size && px && size.unit === px.unit) {
+    if (
+      size &&
+      px &&
+      size.value > 0 &&
+      size.unit === px.unit &&
+      Number.isFinite(px.value / size.value)
+    ) {
       return { type: 'number', value: Number((px.value / size.value).toFixed(4)) };
     }
     return `line height ${JSON.stringify(value)} is not a ratio or a percent`;
@@ -138,12 +143,15 @@ function convert(
     const layers = (Array.isArray(value) ? value : [value]).map((layer) => {
       if (!isObject(layer)) return null;
       const [offsetX, offsetY, blur, spread] = [layer.x, layer.y, layer.blur, layer.spread].map(
-        (item) => (item === undefined ? { value: 0, unit: 'px' } : dimension(item))
+        (item) => {
+          const part = convert('dimension', item === undefined ? 0 : item);
+          return typeof part === 'string' ? null : part.value;
+        }
       );
-      const shadowColor = color(layer.color);
-      if (!offsetX || !offsetY || !blur || !spread || !shadowColor) return null;
+      const shadowColor = convert('color', layer.color);
+      if (!offsetX || !offsetY || !blur || !spread || typeof shadowColor === 'string') return null;
       return {
-        color: shadowColor,
+        color: shadowColor.value,
         offsetX,
         offsetY,
         blur,
@@ -151,15 +159,18 @@ function convert(
         ...(layer.type === 'innerShadow' ? { inset: true } : {}),
       };
     });
-    return layers.every(Boolean)
+    return layers.length > 0 && layers.every(Boolean)
       ? { type: 'shadow', value: layers.length === 1 ? layers[0] : layers }
       : 'cannot read shadow';
   }
   if (type === 'border' && isObject(value)) {
-    const width = dimension(value.width);
-    const borderColor = color(value.color);
-    return width && borderColor
-      ? { type: 'border', value: { color: borderColor, width, style: value.style ?? 'solid' } }
+    const width = convert('dimension', value.width);
+    const borderColor = convert('color', value.color);
+    return typeof width !== 'string' && typeof borderColor !== 'string'
+      ? {
+          type: 'border',
+          value: { color: borderColor.value, width: width.value, style: value.style ?? 'solid' },
+        }
       : 'cannot read border';
   }
   if (type === 'typography' && isObject(value)) {
@@ -175,8 +186,20 @@ function convert(
         continue;
       const converted = convert(kind === 'lineHeight' ? 'lineHeights' : kind, item, value);
       if (typeof converted === 'string') problems.push(`${key}: ${converted}`);
-      else fields[key] = converted.value;
+      else {
+        const field =
+          key === 'lineHeight'
+            ? 'lineHeight'
+            : key === 'letterSpacing'
+              ? key
+              : kind === 'fontFamilies'
+                ? 'fontFamily'
+                : kind.slice(0, -1);
+        if (Object.hasOwn(fields, field)) problems.push(`duplicate field ${field}`);
+        else fields[field] = converted.value;
+      }
     }
+    if (!problems.length && !Object.keys(fields).length) return 'no supported typography fields';
     return problems.length > 0 ? problems.join('; ') : { type: 'typography', value: fields };
   }
   return `type "${type}" is not supported`;
@@ -197,7 +220,16 @@ function walk(tree: Json, path: string[], warnings: string[]): Json {
     if (key.startsWith('$') || !isObject(node)) continue;
     const name = key.replace(/[{}.]/g, '-');
     const id = [...path, key].join('.');
-    const rawValue = '$value' in node ? node.$value : node.value;
+    if (Object.hasOwn(out, name)) {
+      warnings.push(`${id}: duplicate key ${name}, skipped`);
+      continue;
+    }
+    const rawValue =
+      '$value' in node
+        ? node.$value
+        : isObject(node.value) && typeof node.type !== 'string' && typeof node.$type !== 'string'
+          ? undefined
+          : node.value;
     const rawType = String(node.$type ?? node.type ?? '');
     if (rawValue === undefined) {
       const group = walk(node, [...path, key], warnings);
@@ -207,6 +239,11 @@ function walk(tree: Json, path: string[], warnings: string[]): Json {
     const converted = convert(rawType, rawValue);
     if (typeof converted === 'string') {
       warnings.push(`${id}: ${converted}, skipped`);
+      continue;
+    }
+    const { errors } = validateValue(converted.type, converted.value);
+    if (errors.length) {
+      warnings.push(`${id}: ${errors.join('; ')}, skipped`);
       continue;
     }
     const description = node.$description ?? node.description;

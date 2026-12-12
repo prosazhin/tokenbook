@@ -13,14 +13,16 @@ interface ContextTabsProps {
 /** Файлы по пилюлям с именем файла; в блоке — содержимое с кнопками «Открыть» и «Копировать». */
 const ContextTabs = ({ files, labels }: ContextTabsProps) => {
   const [index, setIndex] = useState(0);
-  const file = files[index];
+  const selected = index < files.length ? index : 0;
+  const file = files[selected];
+  if (!file) return null;
 
   return (
     <div className='tb:flex tb:flex-col tb:gap-y-16'>
       {files.length > 1 && (
         <Pills
           items={files.map((item) => ({ label: item.name }))}
-          index={index}
+          index={selected}
           onChange={setIndex}
           label={labels.files}
         />

@@ -25,7 +25,7 @@ export async function ruleFiles(config: ResolvedConfig): Promise<Map<string, str
 export async function loadRules(config: ResolvedConfig): Promise<Record<string, string>> {
   const rules = new Map<string, string>();
   for (const [key, file] of await ruleFiles(config)) {
-    const text = (await readFile(file, 'utf8')).trim();
+    const text = (await readFile(file, 'utf8')).replace(/^\uFEFF?(?:[ \t]*\r?\n)*/, '').trimEnd();
     if (text) rules.set(key, text);
   }
   return Object.fromEntries(rules);
@@ -67,17 +67,28 @@ function fencedLines(lines: string[]) {
 export function replaceReferences(markdown: string, replace: (id: string) => string | null) {
   const lines = markdown.split('\n');
   const fenced = fencedLines(lines);
-  return lines
-    .map((line, index) =>
-      fenced[index]
-        ? line
-        : line.replace(
-            /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\{([^{}\s]+)\}/g,
-            (match, _ticks: string | undefined, id: string | undefined) =>
-              id === undefined ? match : (replace(id) ?? match)
-          )
-    )
-    .join('\n');
+  // Встроенный код может занимать несколько строк одного абзаца.
+  const result: string[] = [];
+  for (let start = 0; start < lines.length;) {
+    if (fenced[start] || !lines[start].trim() || /^(?: {4}| {0,3}\t)/.test(lines[start])) {
+      result.push(lines[start++]);
+      continue;
+    }
+    let end = start + 1;
+    while (end < lines.length && !fenced[end] && lines[end].trim()) end++;
+    result.push(
+      lines
+        .slice(start, end)
+        .join('\n')
+        .replace(
+          /\\[\\{`]|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|\{([^{}\s]+)\}/g,
+          (match, _ticks: string | undefined, id: string | undefined) =>
+            id === undefined ? match : (replace(id) ?? match)
+        )
+    );
+    start = end;
+  }
+  return result.join('\n');
 }
 
 /**
@@ -88,7 +99,7 @@ export function setHeadingLevel(markdown: string, top: number) {
   const lines = markdown.split('\n');
   const fenced = fencedLines(lines);
   const headings = lines.map((line, index) =>
-    fenced[index] ? 0 : (line.match(/^(#{1,6})\s/)?.[1].length ?? 0)
+    fenced[index] ? 0 : (line.match(/^ {0,3}(#{1,6})(?:[ \t]|\r?$)/)?.[1].length ?? 0)
   );
   const levels = headings.filter(Boolean);
   if (levels.length === 0) return markdown;
@@ -96,8 +107,7 @@ export function setHeadingLevel(markdown: string, top: number) {
   return lines
     .map((line, index) =>
       headings[index]
-        ? '#'.repeat(Math.min(6, Math.max(1, headings[index] + shift))) +
-          line.slice(headings[index])
+        ? line.replace(/#+/, '#'.repeat(Math.min(6, Math.max(1, headings[index] + shift))))
         : line
     )
     .join('\n');

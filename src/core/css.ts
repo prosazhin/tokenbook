@@ -130,10 +130,10 @@ const preprocessor = (model: TokenbookModel, prefix: '$' | '@') => {
   const tokens = modelTokens(model).map(({ token }) => token);
   const lines = tokens.flatMap((token) => {
     const fields = typographyFields(token);
-    if (fields.length === 0) return [`${prefix}${token.cssVar.slice(2)}: var(${token.cssVar});`];
-    return fields.map(
-      (field) => `${prefix}${fieldVar(token, field).slice(2)}: var(${fieldVar(token, field)});`
-    );
+    const names = fields.map((field) => fieldVar(token, field));
+    if (Object.keys(token.modes).some((mode) => !typographyFields(token, mode).length))
+      names.unshift(token.cssVar);
+    return names.map((name) => `${prefix}${name.slice(2)}: var(${name});`);
   });
   return [
     `// Variables from tokens. Values come from CSS variables, so include tokens.css.`,

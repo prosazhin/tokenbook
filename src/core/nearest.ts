@@ -5,8 +5,10 @@ import { deltaOk, solidColor } from './color-math.ts';
 
 /** `12px`, `0.75rem` → пиксели (1rem = 16px); иначе `null`. */
 export const toPx = (css: string | undefined) => {
-  const match = css?.trim().match(/^(-?\d*\.?\d+)(px|rem|em)$/);
-  return match ? Number(match[1]) * (match[2] === 'px' ? 1 : 16) : null;
+  const match = css?.trim().match(/^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(px|rem|em)$/i);
+  if (!match) return null;
+  const pixels = Number(match[1]) * (match[2].toLowerCase() === 'px' ? 1 : 16);
+  return Number.isFinite(pixels) ? pixels : null;
 };
 
 export interface NearCandidate {
@@ -56,6 +58,8 @@ export function nearestByValue(
   });
   return {
     kind: rgb ? 'color' : 'size',
-    items: ranked.sort((a, b) => Math.abs(a.distance) - Math.abs(b.distance)).slice(0, limit),
+    items: ranked
+      .sort((a, b) => Math.abs(a.distance) - Math.abs(b.distance))
+      .slice(0, Math.max(0, limit)),
   };
 }

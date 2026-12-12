@@ -40,9 +40,9 @@ const dictionary = {
     to: 'до',
     openToken: 'Открыть токен',
     cardLoading: 'Загружаем карточку…',
-    cardLoadError: 'Не удалось загрузить карточку.',
+    cardLoadError: 'Не удалось загрузить карточку. Повторите попытку.',
     cardRetry: 'Повторить',
-    cardOutdated: 'Обновите страницу, чтобы загрузить карточку.',
+    cardOutdated: 'Обновите страницу, чтобы открыть карточку.',
     cardReload: 'Обновить страницу',
     goTo: 'Перейти',
     type: 'Тип',
@@ -82,19 +82,18 @@ const dictionary = {
       modeLabel: 'Режим сервера',
       connect: 'Подключение',
       howTitle: 'Как это работает',
-      how: 'MCP-сервер даёт ИИ-агенту (Claude Code, Cursor, Codex) ваши токены, правила и аудит. Агент спрашивает сервер, а не угадывает.',
-      runTitle: 'Где и как запустить',
+      how: 'Через MCP помощник может найти токен по значению, прочитать правила и проверить контраст по темам.',
+      runTitle: 'Как запустить сайт с MCP',
       runLead:
-        'MCP-сервер работает на вашем домене: сайт и сервер отдаёт одна команда. Нужен хостинг с Node (VPS, Docker, любой Node-хостинг).',
-      runBuild: '1. Соберите сайт на своём компьютере или в CI:',
-      runStart: '2. Запустите на сервере за вашим доменом (порт — по вашему выбору):',
+        'Для MCP нужен сервер с Node.js. Разместите на нём сборку сайта, конфиг и исходные файлы проекта.',
+      runBuild: '1. Соберите сайт локально или в CI.',
+      runStart: '2. На сервере запустите сайт и MCP на свободном порту.',
       runUrl:
-        'Сервер отвечает на адресе вашего домена: https://ваш-домен/mcp. Агенты подключаются к нему.',
+        'В клиенте укажите адрес MCP, например https://example.com/mcp. Токены доступны всем, у кого есть доступ к этому адресу.',
       runOff:
-        'Без MCP добавьте --no-mcp: команды dev, build и start принимают --mcp и --no-mcp. Флаг сильнее настройки в конфиге.',
+        'Чтобы отключить MCP, добавьте --no-mcp к команде start. Флаги --mcp и --no-mcp имеют приоритет над конфигом.',
       runTestTitle: 'Пробный запуск на своём компьютере',
-      runTest:
-        'Чтобы проверить сервер до выкладки, запустите его на localhost с любым свободным портом. Это только проба: боевой сервер — команда start.',
+      runTest: 'Запустите MCP без сборки сайта. Скопируйте адрес из терминала в клиент.',
       hostTitle: 'Подключение к серверу',
       toolsTitle: 'Что умеет сервер',
       clients: {
@@ -145,7 +144,7 @@ const dictionary = {
     agentsFiles: 'Файлы',
     agentsHowTo: 'Как подключить',
     agentsFilesIntro:
-      'Файлы собираются из ваших токенов по готовому шаблону, нейросеть не нужна. Они пересобираются при каждой правке токенов и при сборке сайта.',
+      'Выберите файл для чата или скрипта. Tokenbook собирает файлы из опубликованных токенов и правил.',
     agentsConnect: {
       link: {
         title: 'Дать ссылку',
@@ -172,6 +171,7 @@ const dictionary = {
     version: 'Версия',
     links: 'Ссылки',
     rulesGeneral: 'Общие',
+    rulesOpenTokens: message(['section'], 'Перейти к токенам раздела «{section}»', 'ru'),
     rulesMissing: 'Разделы без правил',
     statOf: message(['total'], 'из {total}', 'ru'),
     rulesCount: 'Токенов с правилами',
@@ -192,7 +192,7 @@ const dictionary = {
     changed: 'Изменено',
     typeChanged: 'тип',
     descriptionChanged: 'Описание',
-    definitionChanged: 'Изменилось исходное определение',
+    definitionChanged: 'Изменилось определение токена',
     resolvedValueChanged: 'Изменилось значение по ссылке',
     before: 'Было',
     after: 'Стало',
@@ -247,9 +247,9 @@ const dictionary = {
     to: 'to',
     openToken: 'Open token',
     cardLoading: 'Loading token details…',
-    cardLoadError: 'Could not load token details.',
+    cardLoadError: 'Could not load token details. Try again.',
     cardRetry: 'Retry',
-    cardOutdated: 'Reload the page to load token details.',
+    cardOutdated: 'Reload the page to view this token.',
     cardReload: 'Reload page',
     goTo: 'Go to',
     type: 'Type',
@@ -289,18 +289,19 @@ const dictionary = {
       modeLabel: 'Server mode',
       connect: 'Connect',
       howTitle: 'How it works',
-      how: 'The MCP server gives an AI agent (Claude Code, Cursor, Codex) your tokens, rules and audit. The agent asks the server instead of guessing.',
-      runTitle: 'Where and how to run it',
+      how: 'With MCP, your assistant can find a token by value, read guidelines, and check contrast across themes.',
+      runTitle: 'Run the site with MCP',
       runLead:
-        'The MCP server runs on your domain: one command serves both the site and the server. You need a host with Node (a VPS, Docker, any Node host).',
-      runBuild: '1. Build the site on your computer or in CI:',
-      runStart: '2. Start it on the server behind your domain (pick any port):',
-      runUrl: 'The server answers at your domain: https://your-domain/mcp. Agents connect to it.',
+        'MCP requires Node.js. Deploy the site build, configuration, and project source files to the server.',
+      runBuild: '1. Build the site locally or in CI.',
+      runStart: '2. Start the site and MCP on an available port on the server.',
+      runUrl:
+        'Enter the MCP URL in your client, for example https://example.com/mcp. Anyone with access to the endpoint can read the tokens.',
       runOff:
-        'For no MCP, add --no-mcp: the dev, build and start commands take --mcp and --no-mcp. The flag wins over the config.',
+        'Add --no-mcp to start to disable MCP. The --mcp and --no-mcp flags override the configuration.',
       runTestTitle: 'Test run on your computer',
       runTest:
-        'To check the server before you publish it, start it on localhost with any free port. This is a test only: the real server is the start command.',
+        'Run MCP locally without building the site. Copy the URL from the terminal into your client.',
       hostTitle: 'Connect to the server',
       toolsTitle: 'What the server can do',
       clients: {
@@ -352,7 +353,7 @@ const dictionary = {
     agentsFiles: 'Files',
     agentsHowTo: 'How to use',
     agentsFilesIntro:
-      'The files are built from your tokens by a fixed template, no AI model is needed. They are rebuilt on every token edit and on every site build.',
+      'Choose a file for a chat or script. Tokenbook generates these files from published tokens and guidelines.',
     agentsConnect: {
       link: {
         title: 'Share the link',
@@ -379,6 +380,7 @@ const dictionary = {
     version: 'Version',
     links: 'Links',
     rulesGeneral: 'General',
+    rulesOpenTokens: message<[string]>(['section'], 'View tokens in {section}'),
     rulesMissing: 'Sections without rules',
     statOf: message<[number]>(['total'], 'of {total}'),
     rulesCount: 'Tokens with rules',
@@ -399,8 +401,8 @@ const dictionary = {
     changed: 'Changed',
     typeChanged: 'type',
     descriptionChanged: 'Description',
-    definitionChanged: 'Source definition changed',
-    resolvedValueChanged: 'Resolved value changed',
+    definitionChanged: 'Token definition changed',
+    resolvedValueChanged: 'Referenced value changed',
     before: 'Before',
     after: 'After',
     nowDeprecated: 'deprecated',

@@ -1,19 +1,4 @@
-/** Блоки страницы «Настройки» по порядку: id — якорь блока и пункт меню. */
-export const SETTINGS_TABS = [
-  'project',
-  'languages',
-  'themes',
-  'generate',
-  'sections',
-  'pages',
-  'card',
-  'site',
-  'audit',
-  'versions',
-  'import',
-  'usage',
-  'context',
-  'mcp',
-] as const;
+import type { EditMessages } from '../i18n-edit.ts';
 
-export type SettingsTab = (typeof SETTINGS_TABS)[number];
+/** Якоря блоков настроек сохраняются при переносе между вкладками. */
+export type SettingsTab = keyof EditMessages['settingsTabs'];

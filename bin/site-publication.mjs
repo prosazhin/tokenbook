@@ -90,12 +90,38 @@ function* siteEntries(root) {
   }
 }
 
+function contextCopies(out) {
+  const marker = join(out, '.tokenbook-context');
+  if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) return null;
+  const data = readFileSync(marker, 'utf8');
+  if (!data.startsWith('tokenbook context\n')) return null;
+  try {
+    const hashes = JSON.parse(data.slice('tokenbook context\n'.length));
+    return hashes &&
+      typeof hashes === 'object' &&
+      !Array.isArray(hashes) &&
+      (Object.keys(hashes).length ||
+        lstatSync(join(out, '.tokenbook-site'), { throwIfNoEntry: false })?.isFile()) &&
+      Object.values(hashes).every((hash) => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))
+      ? hashes
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function canPublishSite(out) {
   const info = lstatSync(out, { throwIfNoEntry: false });
   if (!info) return true;
   if (!info.isDirectory()) return false;
   if (!readdirSync(out).length) return true;
-  if (!lstatSync(join(out, '_next'), { throwIfNoEntry: false })?.isDirectory()) return false;
+  if (!lstatSync(join(out, '_next'), { throwIfNoEntry: false })?.isDirectory()) {
+    return (
+      !lstatSync(join(out, '.tokenbook-site'), { throwIfNoEntry: false }) &&
+      !lstatSync(join(out, '_next'), { throwIfNoEntry: false }) &&
+      Boolean(contextCopies(out))
+    );
+  }
   const marker = join(out, '.tokenbook-site');
   if (lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
     return readFileSync(marker, 'utf8').startsWith(SITE_MARKER);
@@ -193,6 +219,24 @@ export function publishSite(
     writeFileSync(join(next, '.tokenbook-site'), SITE_MARKER + JSON.stringify(generated) + '\n', {
       flag: 'wx',
     });
+    const context = contextFiles.filter((name) => generated.includes(name));
+    if (context.length) {
+      writeFileSync(
+        join(next, '.tokenbook-context'),
+        'tokenbook context\n' +
+          JSON.stringify(
+            Object.fromEntries(
+              context.map((name) => [
+                name,
+                createHash('sha256')
+                  .update(readFileSync(join(next, name)))
+                  .digest('hex'),
+              ])
+            )
+          ),
+        { flag: 'wx' }
+      );
+    }
     if (!canPublishSite(outDir)) {
       throw new Error(
         `${shown(outDir)} changed during the build. Choose a dedicated output folder`
@@ -210,14 +254,25 @@ export function publishSite(
           `Invalid Tokenbook build manifest: ${shown(join(outDir, '.tokenbook-site'))}`
         );
       }
-      const owned = paths ? new Set(paths) : undefined;
+      const copies = contextCopies(outDir);
+      // До первой сборки в папке нет страниц Next, даже если там есть свой index.html.
+      const owned =
+        paths || (copies && !existsSync(join(outDir, '_next'))) ? new Set(paths) : undefined;
       const entries = [...siteEntries(outDir)];
       const copied = new Map();
       for (const entry of entries) {
         if (entry.isDirectory()) continue;
         const source = join(entry.parentPath, entry.name);
         const path = relative(outDir, source).split(sep).join('/');
-        if (path === '.tokenbook-site') continue;
+        if (path === '.tokenbook-site' || (copies && path === '.tokenbook-context')) continue;
+        if (copies && contextFiles.includes(path) && copies[path] && entry.isFile()) {
+          const before = lstatSync(source, { bigint: true });
+          if (createHash('sha256').update(readFileSync(source)).digest('hex') === copies[path]) {
+            copied.set(path, before);
+            continue;
+          }
+          // Изменённую копию переносим как ручной файл, если сборка больше её не создаёт.
+        }
         // У старых сборок узнаём служебные пути и страницы Next. Файлы контекста без списка сохраняем.
         const generatedBefore = owned
           ? owned.has(path)
@@ -242,13 +297,15 @@ export function publishSite(
               /class="tb-root"|NEXT_REDIRECT;replace;[^;]*\/audit\/?#check-/.test(
                 readFileSync(join(entry.parentPath, 'index.html'), 'utf8')
               ));
-        if (entry.isFile() && generatedBefore) continue;
+        // У старых сборок без контрольных сумм ориентируемся на список путей.
+        if (entry.isFile() && generatedBefore && (!copies || !contextFiles.includes(path)))
+          continue;
         const destination = join(next, path);
         const info = lstatSync(source, { bigint: true });
         const generatedFile = lstatSync(destination, { bigint: true, throwIfNoEntry: false });
         if (generatedFile) {
           if (
-            !owned &&
+            !copies?.[path] &&
             contextFiles.includes(path) &&
             info.isFile() &&
             generatedFile.isFile() &&

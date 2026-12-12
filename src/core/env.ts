@@ -12,7 +12,7 @@ export function parseEnvFile(text: string): Record<string, string> {
     if (!match) continue;
     let value = match[2];
     const quote = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
-    value = quote ? quote[2] : value.replace(/\s+#.*$/, '');
+    value = quote ? quote[2] : value.replace(/(?:^|\s+)#.*$/, '');
     if (value) out[match[1]] = value;
   }
   return out;

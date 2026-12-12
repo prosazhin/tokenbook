@@ -3,7 +3,7 @@
 
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { formatJson } from './json-edit.ts';
+import { setMember, removeMember } from './json-edit.ts';
 import {
   commitProjectFiles,
   projectTokenFiles,
@@ -16,6 +16,7 @@ import {
   BASE_PATH,
   CONTEXT_FILES,
   CONTEXT_PARTS,
+  DEFAULT_GENERATE_FORMAT,
   GENERATE_FORMATS,
   MCP_TOOLS,
   mcpMode,
@@ -30,7 +31,7 @@ import {
   type SiteBlock,
   type CardBlock,
 } from './features.ts';
-import type { Json } from './json.ts';
+import { isObject, type Json } from './json.ts';
 import { buildModel } from './load.ts';
 import { loadConfig } from './token-sources.ts';
 import { checkLocaleCode, defaultLocales, knownLocales } from './translations.ts';
@@ -82,8 +83,6 @@ export interface Settings {
   context: { files: Record<ContextFile, boolean>; include: Record<ContextPart, boolean> };
   /** Папка копий файлов контекста на диске; пусто — папка `output`. */
   contextDir: string;
-  /** Обновлять копии на диске после каждой правки. */
-  contextSync: boolean;
   /** Какие блоки сайта показаны. */
   site: Record<SiteBlock, boolean>;
   /** Какие блоки показывает карточка токена. */
@@ -110,7 +109,7 @@ export async function readSettings(
   return settingsFromConfig(await loadConfig(source, cwd));
 }
 
-function settingsFromConfig(config: ResolvedConfig): Settings {
+export function settingsFromConfig(config: ResolvedConfig): Settings {
   return {
     title: config.title ?? '',
     description: config.description ?? '',
@@ -135,9 +134,9 @@ function settingsFromConfig(config: ResolvedConfig): Settings {
       logo: config.brand?.logo ?? '',
       logoDark: config.brand?.logoDark ?? '',
     },
-    generate: (config.generate?.length ? config.generate : [{ format: 'css' as const }]).map(
-      (item) => ({ format: item.format, path: item.path ?? '' })
-    ),
+    generate: config.generate?.length
+      ? config.generate.map((item) => ({ format: item.format, path: item.path ?? '' }))
+      : [{ format: DEFAULT_GENERATE_FORMAT, path: '' }],
     mcp: mcpMode(config.mcp),
     mcpTools: flags(MCP_TOOLS, config.mcpTools),
     audit: flags(AUDIT_CHECKS, config.audit),
@@ -146,7 +145,6 @@ function settingsFromConfig(config: ResolvedConfig): Settings {
       include: flags(CONTEXT_PARTS, config.context?.include),
     },
     contextDir: config.context?.dir ?? '',
-    contextSync: config.context?.sync === true,
     site: flags(SITE_BLOCKS, config.site),
     card: flags(CARD_BLOCKS, config.card),
     pages: config.pages ?? [],
@@ -164,7 +162,7 @@ function settingsFromConfig(config: ResolvedConfig): Settings {
   };
 }
 
-const THEME_NAME = /^[\w-]+$/;
+const THEME_NAME = /^[\p{L}\p{N}_-]+$/u;
 const MCP_MODES = ['off', 'public'];
 
 /** Проверяет форму и переносит её в конфиг; ошибка — сообщение для автора. */
@@ -193,12 +191,13 @@ function apply(
   }
 
   const translations: Record<string, string> = {};
-  for (const [code, path] of Object.entries(input.translations ?? {})) {
+  for (const [code, rawPath] of Object.entries(input.translations ?? {})) {
+    const path = rawPath.trim();
     checkLocaleCode(code, Object.keys(translations));
-    if (!path.trim() || isAbsolute(path) || path.split(/[\\/]/).includes('..')) {
+    if (!path || isAbsolute(path) || path.split(/[\\/]/).includes('..')) {
       throw new Error(`The translation of "${code}" must be a file next to the config: ${path}`);
     }
-    translations[code] = path.trim();
+    translations[code] = path;
   }
   set('translations', Object.keys(translations).length > 0 ? translations : undefined);
 
@@ -224,6 +223,13 @@ function apply(
     themes.set(name, files);
     if (theme.surface.trim()) surface.set(name, theme.surface.trim());
   }
+  if (
+    !themes.size &&
+    (!isObject(raw.themes) || !Object.keys(raw.themes).length) &&
+    isObject(raw.themeSurface) &&
+    typeof raw.themeSurface.default === 'string'
+  )
+    surface.set('default', raw.themeSurface.default);
   set('themes', themes.size > 0 ? Object.fromEntries(themes) : undefined);
   set('themeSurface', surface.size > 0 ? Object.fromEntries(surface) : undefined);
 
@@ -242,8 +248,17 @@ function apply(
   const versions = input.versions
     .map((version) => ({ name: version.name.trim(), url: version.url.trim() }))
     .filter((version) => version.name || version.url);
+  const versionUrls = new Set<string>();
   for (const version of versions) {
-    if (!version.name || !/^(https?:\/\/|\/(?!\/))\S*$/.test(version.url)) {
+    if (versionUrls.has(version.url)) throw new Error(`Duplicate version address: ${version.url}`);
+    versionUrls.add(version.url);
+    if (
+      !version.name ||
+      !(
+        /^(https?:\/\/[^/?#\s\\]+|\/(?![\/\\]))\S*$/i.test(version.url) &&
+        URL.canParse(version.url, 'https://localhost')
+      )
+    ) {
       throw new Error(
         `A version needs a name and an address: http(s) or a path starting with "/" ("${version.name}")`
       );
@@ -251,10 +266,11 @@ function apply(
   }
   set('versions', versions.length > 0 ? versions : undefined);
 
-  const brand: BrandConfig = {};
+  const brand: BrandConfig = { ...(isObject(raw.brand) ? raw.brand : {}) };
   for (const key of ['name', 'logo', 'logoDark'] as const) {
     const value = input.brand[key].trim();
     if (value) brand[key] = value;
+    else delete brand[key];
   }
   for (const key of ['logo', 'logoDark'] as const) {
     if (brand[key] && !/^(https?:\/\/|data:image\/)/.test(brand[key]!)) {
@@ -269,15 +285,17 @@ function apply(
   for (const item of input.generate) {
     if (!(GENERATE_FORMATS as readonly string[]).includes(item.format))
       throw new Error(`Unknown format: ${item.format}`);
-    if (generate.some((other) => other.format === item.format)) continue;
     const path = item.path.trim();
+    if (generate.some((other) => other.format === item.format && (other.path ?? '') === path))
+      continue;
     if (path && (isAbsolute(path) || path.split(/[\\/]/).includes('..'))) {
       throw new Error(`The path must be inside the config folder: ${path}`);
     }
     generate.push(path ? { format: item.format, path } : { format: item.format });
   }
   // Только css без пути — это умолчание, ключ в конфиге не нужен.
-  const isDefault = generate.length === 1 && generate[0].format === 'css' && !generate[0].path;
+  const isDefault =
+    generate.length === 1 && generate[0].format === DEFAULT_GENERATE_FORMAT && !generate[0].path;
   set('generate', generate.length > 0 && !isDefault ? generate : undefined);
 
   if (!MCP_MODES.includes(input.mcp)) throw new Error(`Unknown MCP mode: ${input.mcp}`);
@@ -291,15 +309,13 @@ function apply(
   if (contextDir && (isAbsolute(contextDir) || contextDir.split(/[\\/]/).includes('..'))) {
     throw new Error(`The path must be inside the config folder: ${contextDir}`);
   }
-  const contextSync = input.contextSync === true;
   set(
     'context',
-    contextFiles || contextInclude || contextDir || contextSync
+    contextFiles || contextInclude || contextDir
       ? {
           ...(contextFiles ? { files: contextFiles } : {}),
           ...(contextInclude ? { include: contextInclude } : {}),
           ...(contextDir ? { dir: contextDir } : {}),
-          ...(contextSync ? { sync: true } : {}),
         }
       : undefined
   );
@@ -311,7 +327,12 @@ function apply(
   set('card', offFlags(flags(CARD_BLOCKS, input.card)));
 
   const list = (items: string[]) => items.map((item) => item.trim()).filter(Boolean);
-  set('pages', list(input.pages).length > 0 ? list(input.pages) : undefined);
+  set(
+    'pages',
+    list(input.pages).length > 0 || (Array.isArray(raw.pages) && !raw.pages.length)
+      ? list(input.pages)
+      : undefined
+  );
   set('usage', list(input.usage).length > 0 ? list(input.usage) : undefined);
 
   // Скрытые разделы: меняем флаг у явных. Явные разделы идут раньше автоматических, поэтому
@@ -371,25 +392,35 @@ export async function writeSettings(
   expected?: Settings
 ): Promise<void | Settings> {
   const file = configFile(source, cwd);
-  const saved = await withProjectLock(dirname(file), () =>
-    saveSettings(file, (config) => {
-      if (expected !== undefined && !isDeepStrictEqual(settingsFromConfig(config), expected)) {
-        throw new SettingsRevisionError();
-      }
-      return input;
-    })
-  );
+  const saved = await withProjectLock(dirname(file), async () => {
+    const plan = await planSettings(file, input, expected, true);
+    await commitProjectFiles([plan.change], plan);
+    return settingsFromConfig(plan.next);
+  });
   if (expected !== undefined) return saved;
 }
 
-async function saveSettings(
+/** Готовит конфиг для общей записи с файлами проекта под одной блокировкой. */
+export async function planSettings(
   file: string,
-  input: (config: ResolvedConfig) => Settings
-): Promise<Settings> {
+  input: Partial<Settings>,
+  expected?: Partial<Settings>,
+  full = false
+) {
   const snapshot = await snapshotProjectFile(file);
   const raw = JSON.parse(snapshot.before) as Json;
   const config = await loadConfig(file, undefined, async () => snapshot.before);
-  const settings = input(config);
+  const previous = settingsFromConfig(config);
+  if (
+    expected !== undefined &&
+    (full
+      ? !isDeepStrictEqual(previous, expected)
+      : (Object.keys(expected) as (keyof Settings)[]).some(
+          (key) => !isDeepStrictEqual(previous[key], expected[key])
+        ))
+  )
+    throw new SettingsRevisionError();
+  const settings = full ? (input as Settings) : { ...previous, ...input };
   const projected = await projectTokenFiles([]);
   const options = {
     preview: true,
@@ -410,10 +441,43 @@ async function saveSettings(
     })),
     auto.sections.map((section) => section.id)
   );
-  const after = formatJson(raw, { expand: true }) + '\n';
+  // Форма содержит значения по умолчанию и не знает о пользовательских полях.
+  // Записываем только изменённые части поверх исходного текста конфига.
+  const changed = new Set<string>(
+    (Object.keys(previous) as (keyof Settings)[]).filter(
+      (key) => !isDeepStrictEqual(previous[key], settings[key])
+    )
+  );
+  if (full)
+    for (const key of ['ai', 'aiProvider', 'aiModel'])
+      if (Object.hasOwn(config, key)) changed.add(key);
+  if (changed.delete('hidden')) changed.add('sections');
+  if (changed.has('themes')) changed.add('themeSurface');
+  if (changed.has('translations')) changed.add('locales');
+  const dirChanged = changed.delete('contextDir');
+  if (dirChanged || changed.has('context')) {
+    const context: Json = { ...config.context };
+    const updated = isObject(raw.context) ? raw.context : {};
+    for (const key of ['dir', 'files', 'include']) {
+      if (key === 'dir' ? !dirChanged : !changed.has('context')) continue;
+      if (Object.hasOwn(updated, key)) context[key] = updated[key];
+      else delete context[key];
+    }
+    if (Object.keys(context).length) raw.context = context;
+    else delete raw.context;
+    changed.add('context');
+  }
+  let after = snapshot.before;
+  for (const key of changed) {
+    after = Object.hasOwn(raw, key)
+      ? setMember(after, [], key, raw[key])
+      : removeMember(after, [], key, { unique: true });
+  }
   const next = await loadConfig(file, undefined, async () => after);
   await buildModel(next, options);
-  await commitProjectFiles([{ ...snapshot, after }], {
+  return {
+    next,
+    change: { ...snapshot, after },
     verifyBefore: async () => {
       await verifyProjectFile(snapshot);
       await projected.verify(next, false);
@@ -422,18 +486,19 @@ async function saveSettings(
       await projected.verify(next, true);
       await verifyProjectFile(snapshot, after);
     },
-  });
-  return settingsFromConfig(next);
+  };
 }
 
 /** Меняет часть настроек, остальные оставляет как есть: для полей на самих страницах (пути, режим MCP, папка копий). */
 export async function patchSettings(
   source: string | TokenbookConfig,
   patch: Partial<Settings>,
-  cwd?: string
+  cwd?: string,
+  expected?: Partial<Settings>
 ): Promise<void> {
   const file = configFile(source, cwd);
-  await withProjectLock(dirname(file), () =>
-    saveSettings(file, (config) => ({ ...settingsFromConfig(config), ...patch }))
-  );
+  await withProjectLock(dirname(file), async () => {
+    const plan = await planSettings(file, patch, expected);
+    await commitProjectFiles([plan.change], plan);
+  });
 }

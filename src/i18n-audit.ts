@@ -9,16 +9,14 @@ const dictionary = {
     stats: { checks: 'В порядке', violations: 'Нарушения', review: 'Проверить', score: 'Балл' },
     levels: { ok: 'В порядке', info: 'Проверить', warning: 'Нарушение' },
     intro:
-      'Аудит смотрит на значения токенов: читается ли текст, видны ли границы, ровная ли палитра. Он ничего не меняет — показывает, что стоит поправить.',
+      'Выберите проверку, чтобы перейти к результатам. В начале списка — нарушения контраста, затем рекомендации.',
     legend: {
       warning: 'не проходит стандарт доступности WCAG — исправьте',
-      info: 'совет или договорённость — решите сами',
+      info: 'сверьте с правилами дизайн-системы',
       ok: 'ничего делать не нужно',
     },
     todo: 'Что делать',
-    heuristic: 'порог — ориентир',
     noTheme: 'без тем',
-    showAll: message(['count'], 'Показать остальные ({count})', 'ru'),
     ratio: 'Контраст',
     token: 'Токен',
     // Находки проверок у токена: карточка токена и сводка раздела.
@@ -120,7 +118,7 @@ const dictionary = {
         ),
         fix: message(
           ['failing', 'large'],
-          '{failing, plural, =0 {{large, plural, =0 {} other {Пары с контрастом от 3:1 до 4.5:1 оставьте заголовкам и подписям от 24px. Для обычного текста возьмите цвет контрастнее.}}} other {Сделайте цвет текста темнее или фон светлее (в тёмной теме — наоборот), пока контраст не станет от 4.5:1. Проблемные пары — вверху списка.}}',
+          '{failing, plural, =0 {{large, plural, =0 {} other {Пары с контрастом от 3:1 до 4.5:1 оставьте заголовкам и подписям от 24px. Для обычного текста возьмите цвет контрастнее.}}} other {Увеличьте контраст до 4.5:1 для обычного текста и до 3:1 для крупного.}}',
           'ru'
         ),
         levels: { aaa: 'AAA', aa: 'AA', large: 'AA крупный', fail: 'Мало', unknown: '—' },
@@ -139,17 +137,15 @@ const dictionary = {
         ),
         fix: message(
           ['failing'],
-          '{failing, plural, =0 {} other {Если по этой границе или значку человек узнаёт поле или кнопку — сделайте цвет контрастнее. Декоративным линиям и разделителям это не нужно: их можно оставить.}}',
+          '{failing, plural, =0 {} other {Для значимых границ и иконок увеличьте контраст до 3:1. Декоративные линии можно оставить.}}',
           'ru'
         ),
         threshold: 'порог 3:1',
-        onSurface: 'на фоне темы',
       },
       apca: {
         title: 'Размер текста для каждой пары (APCA)',
         nav: 'APCA',
-        rule: 'APCA — новый способ считать контраст, кандидат в WCAG 3. Он учитывает размер: чем слабее контраст, тем крупнее должен быть текст. Это справка, требований по нему пока нет.',
-        more: 'Для какого размера текста годится каждая пара',
+        rule: 'Рядом с каждой парой указан рекомендуемый размер текста по APCA. Эти рекомендации не влияют на балл.',
         stat: message(
           ['diverging', 'total'],
           '{diverging, plural, =0 {Пар, где методы сходятся: {total}} other {{diverging} из {total} пар: методы расходятся}}',
@@ -168,19 +164,19 @@ const dictionary = {
       graph: {
         title: 'Слои и ссылки токенов',
         nav: 'Слои',
-        rule: 'Как токены ссылаются друг на друга: нет ли лишних цветов в палитре и повторов.',
+        rule: 'Проверьте цвета без ссылок, одинаковые и близкие оттенки.',
         stat: message(
           ['unused', 'duplicates', 'similar'],
-          '{unused, plural, =0 {{duplicates, plural, =0 {{similar, plural, =0 {Лишнего нет} other {Почти одинаковых: {similar}}}} other {Одинаковых цветов: {duplicates}{similar, plural, =0 {} other {, почти одинаковых: {similar}}}}}} other {Цветов палитры без использования: {unused}{duplicates, plural, =0 {} other {, одинаковых цветов: {duplicates}}}{similar, plural, =0 {} other {, почти одинаковых: {similar}}}}}',
+          '{unused, plural, =0 {{duplicates, plural, =0 {{similar, plural, =0 {Лишнего нет} other {Почти одинаковых: {similar}}}} other {Одинаковых цветов: {duplicates}{similar, plural, =0 {} other {, почти одинаковых: {similar}}}}}} other {Цветов палитры без ссылок: {unused}{duplicates, plural, =0 {} other {, одинаковых цветов: {duplicates}}}{similar, plural, =0 {} other {, почти одинаковых: {similar}}}}}',
           'ru'
         ),
         fix: message(
           ['problems'],
-          '{problems, plural, =0 {} other {Это не ошибки. Цвета, на которые никто не ссылается, можно удалить или оставить про запас. Одинаковые и почти одинаковые цвета лучше объединить.}}',
+          '{problems, plural, =0 {} other {Проверьте, нужны ли цвета без ссылок. Объедините похожие цвета, если они выполняют одну задачу.}}',
           'ru'
         ),
         similar: 'Почти одинаковые цвета',
-        similarHint: 'На экране эти цвета не отличить. Оставьте один из пары.',
+        similarHint: 'Сравните цвета в интерфейсе. Если они выполняют одну задачу, оставьте один.',
         layers: { primitive: 'Примитивы', semantic: 'Смысловые' },
         palette: 'Палитра',
         paletteUsed: message(['used', 'total'], '{used} из {total} ступеней используется', 'ru'),
@@ -190,7 +186,7 @@ const dictionary = {
       cvd: {
         title: 'Статусные цвета и дальтонизм',
         nav: 'Дальтонизм',
-        rule: 'Как цвета «успех», «ошибка» и «предупреждение» видят люди с дальтонизмом. Красный и зелёный плохо различает примерно каждый двадцатый мужчина.',
+        rule: 'Сравните цвета успеха, ошибки и предупреждения при разных типах цветового зрения.',
         stat: message(
           ['merging', 'total'],
           '{merging, plural, =0 {Статусы различимы: пар {total}} other {Статусы легко спутать: {merging} из {total} пар}}',
@@ -198,7 +194,7 @@ const dictionary = {
         ),
         fix: message(
           ['merging'],
-          '{merging, plural, =0 {} other {Не передавайте статус только цветом: добавьте значок или подпись — тогда это не проблема. Если хотите развести сами цвета, сделайте их разными по светлоте.}}',
+          '{merging, plural, =0 {} other {Добавьте к статусам значки или подписи, чтобы их можно было различить без цвета.}}',
           'ru'
         ),
         closeness: message(
@@ -207,7 +203,7 @@ const dictionary = {
           'ru'
         ),
         views: {
-          normal: 'Норма',
+          normal: 'Без симуляции',
           prot: 'Протанопия',
           deut: 'Дейтеранопия',
           trit: 'Тританопия',
@@ -222,7 +218,6 @@ const dictionary = {
         merges: message(['view'], 'сливаются: {view}', 'ru'),
         hard: message(['view'], 'различимы с трудом: {view}', 'ru'),
         apart: 'различимы',
-        scale: 'меньше — похожи',
       },
       scale: {
         title: 'Светлота шкал палитры',
@@ -235,7 +230,7 @@ const dictionary = {
         ),
         fix: message(
           ['broken'],
-          '{broken, plural, =0 {} other {В отмеченной шкале одна из ступеней светлее или темнее соседней не по порядку. Проверьте её значение.}}',
+          '{broken, plural, =0 {} other {Сравните выделенные ступени с соседними и выровняйте переход светлоты.}}',
           'ru'
         ),
         lightness: 'Светлота OKLab',
@@ -255,7 +250,7 @@ const dictionary = {
         ),
         fix: message(
           ['problems'],
-          '{problems, plural, =0 {} other {Сетка 4px — договорённость, а не стандарт: если размеры вроде 6, 10 или 14px нужны намеренно, оставьте их. Текст мельче 12px читать трудно — берите его только для коротких подписей.}}',
+          '{problems, plural, =0 {} other {Сверьте отмеченные размеры с правилами вашей системы. Намеренные отклонения от сетки 4 px можно оставить.}}',
           'ru'
         ),
         onlyOff: 'Показаны только размеры вне сетки.',
@@ -289,7 +284,7 @@ const dictionary = {
         themesHint:
           'Соседи по группе меняются с темой, а эти цвета — нет. Проверьте, что они читаются в каждой теме.',
         focus: 'Тонкая рамка фокуса',
-        focusHint: 'Рамку фокуса тоньше 2px трудно заметить (WCAG 2.4.13).',
+        focusHint: 'Проверьте, заметна ли рамка фокуса тоньше 2 px на фоне компонента и страницы.',
         motion: 'Нет варианта без движения',
         motionHint: message(
           ['count'],
@@ -303,7 +298,7 @@ const dictionary = {
       usage: {
         title: 'Использование в коде',
         nav: 'В коде',
-        rule: 'Какие токены есть в коде проекта, а какие нет, и где вместо токена значение вписано вручную.',
+        rule: 'Проверьте, где в выбранных файлах встречаются CSS-переменные токенов и значения, заданные вручную.',
         stat: message(
           ['unused', 'total', 'hardcoded', 'files'],
           '{unused, plural, =0 {{hardcoded, plural, =0 {Все {total} токенов в коде (файлов: {files})} other {Без использования: {unused} из {total}, вручную: {hardcoded} (файлов: {files})}}} other {Без использования: {unused} из {total}, вручную: {hardcoded} (файлов: {files})}}',
@@ -316,15 +311,15 @@ const dictionary = {
         ),
         deprecated: 'Устаревшие токены в коде',
         deprecatedIn: message(['files'], 'файлов: {files}', 'ru'),
-        hardcoded: 'Значения вручную вместо токена',
+        hardcoded: 'Значения, заданные вручную',
         replace: 'есть токен',
         noToken: 'токена с таким значением нет',
-        unused: 'Токены, которых нет в коде',
-        top: 'Чаще всего',
+        unused: 'Токены без упоминаний в выбранных файлах',
+        top: 'Прямые упоминания токенов',
         uses: message(['count', 'files'], 'упоминаний: {count}, файлов: {files}', 'ru'),
         setup: {
           stat: 'Не настроено',
-          text: 'Укажите папки с кодом: аудит найдёт токены, которых нет в коде, устаревшие токены и значения, вписанные вручную.',
+          text: 'Выберите папки с кодом. Аудит найдёт CSS-переменные, устаревшие токены и значения, заданные вручную.',
           failed: 'Код по этим путям прочитать не удалось. Проверьте пути.',
           label: 'Папки и файлы с кодом',
           suggest: 'Найдено в проекте:',
@@ -336,19 +331,17 @@ const dictionary = {
   en: {
     title: 'Audit',
     breadcrumbs: 'You are here',
-    stats: { checks: 'Fine', violations: 'Violations', review: 'To review', score: 'Score' },
-    levels: { ok: 'Fine', info: 'Review', warning: 'Violation' },
+    stats: { checks: 'Passed', violations: 'Violations', review: 'To review', score: 'Score' },
+    levels: { ok: 'Passed', info: 'Review', warning: 'Violation' },
     intro:
-      'The audit looks at token values: is the text readable, are the borders visible, is the palette even. It changes nothing — it shows what is worth fixing.',
+      'Select a check to jump to its results. Contrast violations appear first, followed by recommendations.',
     legend: {
       warning: 'fails the WCAG accessibility standard — fix it',
-      info: 'advice or a convention — your call',
+      info: 'check against your design guidelines',
       ok: 'nothing to do',
     },
     todo: 'What to do',
-    heuristic: 'the threshold is a guide',
     noTheme: 'no themes',
-    showAll: message<[number]>(['count'], 'Show the rest ({count})'),
     ratio: 'Contrast',
     token: 'Token',
     // Findings of the checks on one token: the token card and the section summary.
@@ -435,7 +428,7 @@ const dictionary = {
         ),
         fix: message<[number, number]>(
           ['failing', 'large'],
-          '{failing, plural, =0 {{large, plural, =0 {} other {Keep pairs between 3:1 and 4.5:1 for headings and labels of 24px and up. Pick a stronger color for regular text.}}} other {Make the text darker or the background lighter (the other way round in a dark theme) until the contrast reaches 4.5:1. The weak pairs are at the top of the list.}}'
+          '{failing, plural, =0 {{large, plural, =0 {} other {Keep pairs between 3:1 and 4.5:1 for headings and labels of 24px and up. Pick a stronger color for regular text.}}} other {Increase contrast to at least 4.5:1 for regular text and 3:1 for large text.}}'
         ),
         levels: { aaa: 'AAA', aa: 'AA', large: 'AA large', fail: 'Low', unknown: '—' },
         translucent: 'Not checked',
@@ -452,16 +445,14 @@ const dictionary = {
         ),
         fix: message<[number]>(
           ['failing'],
-          '{failing, plural, =0 {} other {If people recognise a field or a button by this border or icon, make the color stronger. Decorative lines and dividers do not need it: leave them as they are.}}'
+          '{failing, plural, =0 {} other {Increase contrast to at least 3:1 for essential borders and icons. Decorative lines can stay as they are.}}'
         ),
         threshold: 'threshold 3:1',
-        onSurface: 'on the theme surface',
       },
       apca: {
         title: 'Text size for each pair (APCA)',
         nav: 'APCA',
-        rule: 'APCA is a newer way to measure contrast, a candidate for WCAG 3. It takes size into account: the weaker the contrast, the larger the text must be. This is a reference, there are no requirements yet.',
-        more: 'Which text size each pair is good for',
+        rule: 'Each pair shows the text size recommended by APCA. These recommendations do not affect the score.',
         stat: message<[number, number]>(
           ['diverging', 'total'],
           '{diverging, plural, =0 {Pairs where the methods agree: {total}} other {{diverging} of {total} pairs: the methods disagree}}'
@@ -479,17 +470,18 @@ const dictionary = {
       graph: {
         title: 'Token layers and references',
         nav: 'Layers',
-        rule: 'How tokens refer to each other: extra colors in the palette and repeats.',
+        rule: 'Check for unreferenced colors, duplicates, and similar shades.',
         stat: message<[number, number, number]>(
           ['unused', 'duplicates', 'similar'],
-          '{unused, plural, =0 {{duplicates, plural, =0 {{similar, plural, =0 {Nothing extra} other {Almost identical colors: {similar}}}} other {Identical colors: {duplicates}{similar, plural, =0 {} other {, almost identical: {similar}}}}}} other {Unused palette colors: {unused}{duplicates, plural, =0 {} other {, identical: {duplicates}}}{similar, plural, =0 {} other {, almost identical: {similar}}}}}'
+          '{unused, plural, =0 {{duplicates, plural, =0 {{similar, plural, =0 {Nothing extra} other {Almost identical colors: {similar}}}} other {Identical colors: {duplicates}{similar, plural, =0 {} other {, almost identical: {similar}}}}}} other {Unreferenced palette colors: {unused}{duplicates, plural, =0 {} other {, identical: {duplicates}}}{similar, plural, =0 {} other {, almost identical: {similar}}}}}'
         ),
         fix: message<[number]>(
           ['problems'],
-          '{problems, plural, =0 {} other {These are not errors. Colors that nothing refers to can be removed or kept in reserve. Identical and almost identical colors are better merged.}}'
+          '{problems, plural, =0 {} other {Review colors with no references. Merge similar colors if they serve the same purpose.}}'
         ),
         similar: 'Almost identical colors',
-        similarHint: 'These colors look the same on screen. Keep one of each pair.',
+        similarHint:
+          'Compare the colors in the interface. Merge them if they serve the same purpose.',
         layers: { primitive: 'Primitives', semantic: 'Semantic' },
         palette: 'Palette',
         paletteUsed: message<[number, number]>(['used', 'total'], '{used} of {total} steps in use'),
@@ -499,14 +491,14 @@ const dictionary = {
       cvd: {
         title: 'Status colors and color blindness',
         nav: 'Color blindness',
-        rule: 'How people with color blindness see the success, error and warning colors. About one man in twenty has trouble telling red from green.',
+        rule: 'Compare success, error, and warning colors in each color vision simulation.',
         stat: message<[number, number]>(
           ['merging', 'total'],
           '{merging, plural, =0 {Statuses are distinct: {total} pairs} other {Statuses are easy to confuse: {merging} of {total} pairs}}'
         ),
         fix: message<[number]>(
           ['merging'],
-          '{merging, plural, =0 {} other {Do not show a status by color alone: add an icon or a label, and this stops being a problem. To separate the colors themselves, make them differ in lightness.}}'
+          '{merging, plural, =0 {} other {Add icons or labels so people can distinguish statuses without relying on color.}}'
         ),
         // Насколько похожи цвета: same — почти одинаковы, hard — трудно различить, apart — различимы.
         closeness: message<[string]>(
@@ -514,7 +506,7 @@ const dictionary = {
           '{closeness, select, same {almost the same} hard {hard to tell apart} other {easy to tell apart}}'
         ),
         views: {
-          normal: 'Normal',
+          normal: 'Original',
           prot: 'Protanopia',
           deut: 'Deuteranopia',
           trit: 'Tritanopia',
@@ -524,7 +516,6 @@ const dictionary = {
         merges: message<[string]>(['view'], 'merge: {view}'),
         hard: message<[string]>(['view'], 'hard to tell apart: {view}'),
         apart: 'distinct',
-        scale: 'smaller — more alike',
       },
       scale: {
         title: 'Palette scale lightness',
@@ -536,7 +527,7 @@ const dictionary = {
         ),
         fix: message<[number]>(
           ['broken'],
-          '{broken, plural, =0 {} other {In the marked scale one step is lighter or darker than its neighbour out of order. Check its value.}}'
+          '{broken, plural, =0 {} other {Compare the highlighted steps with their neighbors and adjust their lightness.}}'
         ),
         lightness: 'OKLab lightness',
         step: 'Step',
@@ -554,7 +545,7 @@ const dictionary = {
         ),
         fix: message<[number]>(
           ['problems'],
-          '{problems, plural, =0 {} other {The 4px grid is a convention, not a standard: if sizes like 6, 10 or 14px are intended, keep them. Text under 12px is hard to read — use it for short labels only.}}'
+          '{problems, plural, =0 {} other {Check the flagged sizes against your design system. Keep intentional exceptions to the 4 px grid.}}'
         ),
         onlyOff: 'Only the sizes off the grid are shown.',
         space: 'Sizes and spacing',
@@ -588,7 +579,8 @@ const dictionary = {
         themesHint:
           'Their group neighbours change with the theme, these colors do not. Check that they read well in each theme.',
         focus: 'Thin focus ring',
-        focusHint: 'A focus ring under 2px is hard to notice (WCAG 2.4.13).',
+        focusHint:
+          'Check whether focus rings thinner than 2 px stand out against the component and the page.',
         motion: 'No reduced motion option',
         motionHint: message<[number]>(
           ['count'],
@@ -601,7 +593,7 @@ const dictionary = {
       usage: {
         title: 'Token usage in code',
         nav: 'In code',
-        rule: 'Which tokens are in the project code and which are not, and where a value is written by hand instead of a token.',
+        rule: 'Find token CSS variables and hardcoded values in the selected files.',
         stat: message<[number, number, number, number]>(
           ['unused', 'total', 'hardcoded', 'files'],
           '{unused, plural, =0 {{hardcoded, plural, =0 {All {total} tokens are in the code (files: {files})} other {Unused: {unused} of {total}, hand-written: {hardcoded} (files: {files})}}} other {Unused: {unused} of {total}, hand-written: {hardcoded} (files: {files})}}'
@@ -612,15 +604,15 @@ const dictionary = {
         ),
         deprecated: 'Deprecated tokens in the code',
         deprecatedIn: message<[number]>(['files'], 'files: {files}'),
-        hardcoded: 'Hand-written values instead of a token',
+        hardcoded: 'Hardcoded values',
         replace: 'use token',
         noToken: 'no token has this value',
-        unused: 'Tokens not in the code',
-        top: 'Most used',
+        unused: 'Tokens not found in scanned files',
+        top: 'Direct token references',
         uses: message<[number, number]>(['count', 'files'], 'mentions: {count}, files: {files}'),
         setup: {
           stat: 'Not set up',
-          text: 'Point to the code folders: the audit finds tokens missing from the code, deprecated tokens and values written by hand.',
+          text: 'Choose folders to scan for CSS variables, deprecated tokens, and hardcoded values.',
           failed: 'The code at these paths could not be read. Check the paths.',
           label: 'Folders and files with code',
           suggest: 'Found in the project:',

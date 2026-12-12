@@ -1,4 +1,4 @@
-import { Collapse, Progress } from '@prosazhin/pbcomponents';
+import { Progress } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
 import type { ReactNode } from 'react';
 import type { AuditLevel } from '../../core/audit.ts';
@@ -6,7 +6,6 @@ import { modelTokens } from '../../core/tree.ts';
 import type { TokenbookModel } from '../../core/types.ts';
 import { modeTitle } from '../../i18n.ts';
 import type { AuditMessages } from '../../i18n-audit.ts';
-import { ModePanel, ModeScope, ModeToggle } from '../ModeScope.tsx';
 import { modeItem } from '../theme-script.ts';
 import { surfaceFor, textOn, tokenHref } from '../utils.ts';
 import Notice from './Notice.tsx';
@@ -48,101 +47,53 @@ export const TokenId = ({ id, link }: { id: string; link: AuditProps['link'] }) 
   />
 );
 
-/** Список тегов токенов: первые `limit` сразу, остальные в раскрывающемся блоке библиотеки. */
-export const TagList = ({
-  ids,
-  link,
-  a,
-  limit = 40,
-}: {
-  ids: string[];
-  link: AuditProps['link'];
-  a: AuditMessages;
-  limit?: number;
-}) => {
-  const list = (items: string[]) => (
-    <ul className='tb:flex tb:flex-wrap tb:gap-8'>
-      {items.map((id) => (
-        <li
-          key={id}
-          className='tb:max-w-full tb:min-w-0'
-        >
-          <TokenTag
-            id={id}
-            href={link(id)}
-          />
-        </li>
-      ))}
-    </ul>
-  );
-  return (
-    <>
-      {list(ids.slice(0, limit))}
-      {ids.length > limit && (
-        <Collapse summary={a.showAll(ids.length - limit)}>{list(ids.slice(limit))}</Collapse>
-      )}
-    </>
-  );
-};
+export const TagList = ({ ids, link }: { ids: string[]; link: AuditProps['link'] }) => (
+  <ul className='tb:flex tb:flex-wrap tb:gap-8'>
+    {ids.map((id) => (
+      <li
+        key={id}
+        className='tb:max-w-full tb:min-w-0'
+      >
+        <TokenTag
+          id={id}
+          href={link(id)}
+        />
+      </li>
+    ))}
+  </ul>
+);
 
-/**
- * Одна проверка: правило сразу под заголовком блока, итог в `Notice` цветом уровня.
- * Заголовок и уровень рисует страница аудита, поэтому здесь они не повторяются.
- */
 export const CheckSection = ({
   level,
   stat,
-  rule,
   fix,
   children,
 }: {
   level: AuditLevel;
   stat: string;
-  rule: string;
   /** Что делать с результатом; пусто — делать нечего, плашка остаётся одной строкой. */
   fix?: string;
   children: ReactNode;
 }) => (
   <section className='tb:flex tb:flex-col tb:gap-y-24'>
-    <div className='tb:flex tb:flex-col tb:gap-y-16'>
-      <p className='tb:text-t16 tb:text-text-secondary tb:max-w-680'>{rule}</p>
-      {fix ? (
-        <Notice
-          color={LEVEL_COLOR[level]}
-          title={stat}
-        >
-          {fix}
-        </Notice>
-      ) : (
-        <Notice color={LEVEL_COLOR[level]}>{stat}</Notice>
-      )}
-    </div>
+    {fix ? (
+      <Notice
+        color={LEVEL_COLOR[level]}
+        title={stat}
+      >
+        {fix}
+      </Notice>
+    ) : (
+      <Notice color={LEVEL_COLOR[level]}>{stat}</Notice>
+    )}
     {children}
   </section>
 );
 
-/** Темы блока: одна панель за раз, переключатель «Светлая / Тёмная» над ней; с одной темой переключателя нет. */
-export const ModeGroup = ({
-  modes,
-  model,
-  children,
-}: {
-  modes: string[];
-  model: TokenbookModel;
-  children: ReactNode;
-}) => (
-  <ModeScope modes={modes}>
-    <div className='tb:flex tb:flex-col tb:gap-y-12'>
-      <ModeToggle
-        modes={modes.map((id) => ({ id, title: modeTitle(id, model) }))}
-        label={model.locale === 'ru' ? 'Тема' : 'Theme'}
-      />
-      {children}
-    </div>
-  </ModeScope>
+export const ModeGroup = ({ children }: { children: ReactNode }) => (
+  <div className='tb:flex tb:flex-col tb:gap-y-24'>{children}</div>
 );
 
-/** Панель одной темы на её фоне; название темы — в переключателе над блоком. */
 export const ThemePanel = ({
   mode,
   model,
@@ -157,20 +108,22 @@ export const ThemePanel = ({
   const surface = surfaceFor(mode, model.surfaces);
   const light = textOn(surface) === 'light';
   return (
-    <ModePanel mode={mode}>
-      <section
-        className={clsx(
-          'tb:flex tb:flex-col tb:gap-y-20 tb:rounded-16 tb:border tb:p-20 tb:desktop:p-24',
-          light
-            ? 'tb:border-white/16 tb:text-white'
-            : 'tb:border-gray-blue-900/12 tb:text-gray-blue-900'
-        )}
-        style={{ background: surface }}
-        {...modeItem(single ? null : mode)}
-      >
-        {children}
-      </section>
-    </ModePanel>
+    <section
+      className={clsx(
+        'tb:@container tb:flex tb:min-w-0 tb:flex-col tb:gap-y-20 tb:rounded-16 tb:border tb:p-16 tb:sm-min:p-20',
+        light
+          ? 'tb:border-white/16 tb:text-white'
+          : 'tb:border-gray-blue-900/12 tb:text-gray-blue-900'
+      )}
+      data-theme={light ? 'dark' : 'light'}
+      style={{ background: surface }}
+      {...modeItem(single ? null : mode)}
+    >
+      {(!single || mode !== 'default') && (
+        <h4 className='tb:text-tm16 tb:wrap-anywhere'>{modeTitle(mode, model)}</h4>
+      )}
+      {children}
+    </section>
   );
 };
 
@@ -195,7 +148,13 @@ export const Gauge = ({
 }) => {
   const at = (x: number) => Math.min(Math.max((x - min) / (max - min), 0), 1) * 100;
   return (
-    <div className='tb:relative tb:min-w-0 tb:flex-1'>
+    <div
+      className={clsx(
+        'tb:relative tb:min-w-0 tb:flex-1',
+        marks.length > 0 &&
+          'tb:pb-20 tb:@min-[340px]:mt-12 tb:@max-[340px]:order-last tb:@max-[340px]:flex-[1_0_100%]'
+      )}
+    >
       <Progress
         size='l'
         value={at(value)}
@@ -209,24 +168,41 @@ export const Gauge = ({
         <span
           key={mark}
           aria-hidden
-          className='tb:absolute tb:-top-2 tb:h-12 tb:w-1'
-          style={{ left: `${at(mark).toFixed(1)}%`, background: 'currentColor', opacity: 0.6 }}
-        />
+          className='tb:text-t12 tb:absolute tb:-top-2 tb:flex tb:-translate-x-1/2 tb:flex-col tb:items-center tb:gap-y-2 tb:tabular-nums'
+          style={{ left: `${at(mark)}%` }}
+        >
+          <span className='tb:bg-current tb:h-12 tb:w-1' />
+          <span className='tb:opacity-75'>{mark}</span>
+        </span>
       ))}
     </div>
   );
 };
 
 /** Таблица проверки в стиле таблиц токенов: рамка со скруглением, серая шапка, строки с линиями. Пустая подпись шапки — столбец без заголовка. */
-export const AuditTable = ({ head, rows }: { head: string[]; rows: ReactNode[][] }) => (
+export const AuditTable = ({
+  head,
+  rows,
+  stackTokens,
+}: {
+  head: string[];
+  rows: ReactNode[][];
+  stackTokens?: boolean;
+}) => (
   <div className='tb:border-secondary-200 tb:overflow-x-auto tb:rounded-12 tb:border'>
-    <table className='tb:text-t14 tb:min-w-480 tb:w-full'>
+    <table
+      className={clsx(
+        'tb:text-t14 tb:w-full',
+        stackTokens &&
+          'tb:max-sm-min:[&_tr]:grid tb:max-sm-min:[&_tr]:grid-cols-3 tb:max-sm-min:[&_tr]:items-center tb:max-sm-min:[&_tr>:last-child]:col-span-full tb:max-sm-min:[&_tr>:last-child]:pt-0'
+      )}
+    >
       <thead>
         <tr className='tb:bg-secondary-50 tb:text-tm12 tb:text-text-secondary tb:text-left'>
           {head.map((title, index) => (
             <th
               key={index}
-              className='tb:px-16 tb:py-10 tb:font-medium'
+              className='tb:px-8 tb:py-10 tb:sm-min:px-16 tb:font-medium'
             >
               {title}
             </th>
@@ -242,7 +218,7 @@ export const AuditTable = ({ head, rows }: { head: string[]; rows: ReactNode[][]
             {cells.map((cell, column) => (
               <td
                 key={column}
-                className='tb:px-16 tb:py-10'
+                className='tb:px-8 tb:py-10 tb:sm-min:px-16'
               >
                 {cell}
               </td>
@@ -254,24 +230,6 @@ export const AuditTable = ({ head, rows }: { head: string[]; rows: ReactNode[][]
   </div>
 );
 
-/** Показать первые `limit` элементов, остальные — в раскрывающемся блоке библиотеки. */
-export const Rows = <T,>({
-  items,
-  limit,
-  render,
-  a,
-}: {
-  items: T[];
-  limit: number;
-  render: (item: T) => ReactNode;
-  a: AuditMessages;
-}) => (
-  <>
-    <ul className='tb:flex tb:flex-col tb:gap-y-12'>{items.slice(0, limit).map(render)}</ul>
-    {items.length > limit && (
-      <Collapse summary={a.showAll(items.length - limit)}>
-        <ul className='tb:flex tb:flex-col tb:gap-y-12'>{items.slice(limit).map(render)}</ul>
-      </Collapse>
-    )}
-  </>
+export const Rows = <T,>({ items, render }: { items: T[]; render: (item: T) => ReactNode }) => (
+  <ul className='tb:flex tb:flex-col tb:gap-y-16'>{items.map(render)}</ul>
 );

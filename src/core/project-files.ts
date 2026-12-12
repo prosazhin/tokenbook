@@ -300,7 +300,11 @@ export async function commitProjectFiles(
     verifyBefore?: () => Promise<void>;
     verifyAfter?: () => Promise<void>;
     importOrigin?: string;
-    protect?: { config: ResolvedConfig; configFile?: string };
+    protect?: {
+      config: ResolvedConfig;
+      configFile?: string;
+      configChange?: ProjectFileChange<string>;
+    };
   } = {}
 ) {
   const rootDir = lockedProjectRoot();
@@ -320,6 +324,7 @@ export async function commitProjectFiles(
   const written: string[] = [];
   const targets = new Set<string>();
 
+  if (protect?.configChange) changes = [...changes, protect.configChange];
   for (const change of changes) {
     if (change.before === change.after) continue;
     const { file, before, after } = change;
@@ -368,9 +373,12 @@ export async function commitProjectFiles(
   }
 
   if (protect) {
-    const { config, configFile } = protect;
+    const { config, configFile, configChange } = protect;
+    // Конфиг уже проверен на совпадение с выходными файлами при подготовке записи.
+    const outputs = staged.filter((entry) => entry.change !== configChange);
+    const outputTargets = new Set(outputs.map((entry) => entry.record.target));
     const projected = await projectTokenFiles(
-      staged.map(({ change }) => ({ ...change, after: change.after === null ? null : '' }))
+      outputs.map(({ change }) => ({ ...change, after: change.after === null ? null : '' }))
     );
     const inputs = (
       await Promise.all([
@@ -388,7 +396,7 @@ export async function commitProjectFiles(
       ])
     ).flat();
     for (const file of new Set(inputs)) {
-      if (targets.has(await projected.targetFor(file))) {
+      if (outputTargets.has(await projected.targetFor(file))) {
         throw new Error(`The output would overwrite or become a project input: ${file}`);
       }
     }

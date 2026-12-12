@@ -9,7 +9,8 @@ import { buildModel } from '../src/core/load.ts';
 import { loadConfig } from '../src/core/token-sources.ts';
 import { readSettings, writeSettings } from '../src/core/settings.ts';
 import { checkLocaleCode, localeTemplate } from '../src/core/translations.ts';
-import { reviveMessages, translationsFor } from '../src/i18n-custom.ts';
+import { cleanTranslations, reviveMessages, translationsFor } from '../src/i18n-custom.ts';
+import bundled from '../src/locales/index.ts';
 import { getEditMessages } from '../src/i18n-edit.ts';
 import { getMessages } from '../src/i18n.ts';
 import { clientText, type ClientText } from '../src/ui/client-text.ts';
@@ -27,6 +28,30 @@ const files = {
 };
 
 describe('translations', () => {
+  it('covers the published interface in each bundled language', () => {
+    const template = localeTemplate();
+    const shared = new Set([
+      'site.agentsMcp.clients.claude.title',
+      'site.agentsMcp.clients.cursor.title',
+      'site.agentsMcp.clients.codex.title',
+      'site.cssPage',
+      'ui.languageNames.ru',
+      'ui.languageNames.en',
+      'ui.brandLabel',
+      'audit.checks.text.levels.aaa',
+      'audit.checks.text.levels.aa',
+      'audit.checks.text.levels.unknown',
+    ]);
+    for (const [locale, strings] of Object.entries(bundled)) {
+      const valid = cleanTranslations(strings, template);
+      for (const key of Object.keys(template)) {
+        if (/^(site|ui|audit)\./.test(key) && !shared.has(key)) {
+          assert.ok(valid[key], `${locale}: ${key}`);
+        }
+      }
+    }
+  });
+
   it('builds the template from the English dictionaries', () => {
     const template = localeTemplate();
     assert.equal(template['site.theme'], 'Theme');

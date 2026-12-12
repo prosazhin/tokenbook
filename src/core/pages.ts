@@ -29,11 +29,14 @@ export async function loadPages(config: ResolvedConfig): Promise<PageModel[]> {
     const id = pageId(file);
     if (!id) continue;
     const text = (await readFile(file, 'utf8')).replace(/^﻿/, '');
-    const heading = text.match(/^\s*#[ \t]+(.+?)[ \t]*#*[ \t]*(?:\r?\n|$)/);
+    const heading = text.match(/^(?:[ \t]*\r?\n)* {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n|$)/);
     pages.push({
       id,
       title: heading?.[1] ?? id,
-      markdown: heading ? text.slice(heading[0].length).trim() : text.trim(),
+      markdown: text
+        .slice(heading?.[0].length ?? 0)
+        .replace(/^(?:[ \t]*\r?\n)+/, '')
+        .trimEnd(),
     });
   }
   return pages;

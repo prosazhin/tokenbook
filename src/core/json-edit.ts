@@ -90,7 +90,9 @@ export function findValue(text: string, path: string[], { unique = false } = {})
 }
 
 const splice = (text: string, range: Range, insert: string) =>
-  text.slice(0, range.start) + insert + text.slice(range.end);
+  text.slice(0, range.start) +
+  (text.includes('\r\n') ? insert.replace(/\r?\n/g, '\r\n') : insert) +
+  text.slice(range.end);
 
 /** Обновляет ссылки в значениях, включая массивы, и оставляет метаданные как есть. */
 export function replaceTokenReferences(

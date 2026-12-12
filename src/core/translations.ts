@@ -29,13 +29,17 @@ export const localeTemplate = () =>
 
 /** Код нового языка или ошибка с пояснением. */
 export function checkLocaleCode(code: string, taken: string[] = []) {
-  if (!LOCALE_CODE.test(code)) {
+  try {
+    if (!LOCALE_CODE.test(code)) throw new RangeError();
+    Intl.getCanonicalLocales(code);
+  } catch {
     throw new Error(`Not a language code: "${code}" (examples: de, fr, pt-BR)`);
   }
   if ((BUILT_IN_LOCALES as string[]).includes(code)) {
     throw new Error(`"${code}" is already built in`);
   }
-  if (taken.includes(code)) throw new Error(`Language "${code}" already exists`);
+  if (taken.some((item) => item.toLowerCase() === code.toLowerCase()))
+    throw new Error(`Language "${code}" already exists`);
   return code;
 }
 

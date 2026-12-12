@@ -1,10 +1,20 @@
 import { constants } from 'node:fs';
 import { access, lstat } from 'node:fs/promises';
 import { extname, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  planSettings,
+  configFile,
+  settingsFromConfig,
+  SettingsRevisionError,
+  type Settings,
+} from './settings.ts';
 import { cleanTranslations } from '../i18n-custom.ts';
 import { LOGO_MAX_BYTES, LOGO_TYPES } from './brand.ts';
 import { contextFiles, enabledContextFiles, type ContextFile } from './context.ts';
 import { generateFile, GENERATE_FILES } from './css.ts';
+import { CONTEXT_FILES } from './features.ts';
+import { fingerprint } from './project-recovery.ts';
 import { buildModel } from './load.ts';
 import { commitProjectFiles, physicalDirectory, planProjectChange } from './project-files.ts';
 import { projectRoot, withProjectLock } from './project-lock.ts';
@@ -27,7 +37,19 @@ export interface ContextWrite {
  */
 export async function writeContext(
   source: string | TokenbookConfig,
-  { out, cwd }: { out?: string; cwd?: string } = {}
+  {
+    out,
+    cwd,
+    automatic,
+    saveDir,
+    expectedDir,
+  }: {
+    out?: string;
+    cwd?: string;
+    automatic?: boolean;
+    saveDir?: string;
+    expectedDir?: string;
+  } = {}
 ): Promise<ContextWrite> {
   const initial = await loadConfig(source, cwd);
   // Папка копий из «Настроек» (`context.dir`) — только внутри проекта, как пути файлов стилей.
@@ -46,7 +68,7 @@ export async function writeContext(
     }
     return dir;
   };
-  const initialDir = await output(initial);
+  const initialDir = saveDir === undefined ? await output(initial) : initial.rootDir;
   const owner = await access(join(initial.rootDir, '.tokenbook'), constants.W_OK)
     .catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
@@ -60,7 +82,17 @@ export async function writeContext(
       }
     );
   return withProjectLock(owner, async () => {
-    const config = await loadConfig(source, cwd);
+    const plan =
+      saveDir === undefined
+        ? undefined
+        : await planSettings(
+            configFile(source, cwd),
+            { contextDir: saveDir },
+            expectedDir === undefined ? undefined : { contextDir: expectedDir }
+          );
+    const config = plan?.next ?? (await loadConfig(source, cwd));
+    if (!plan && expectedDir !== undefined && (config.context?.dir ?? '') !== expectedDir)
+      throw new SettingsRevisionError();
     const dir = await output(config);
     if (owner !== initial.rootDir && dir !== initialDir) {
       throw new Error('The output folder changed while saving. Try again.');
@@ -72,8 +104,76 @@ export async function writeContext(
     const changes = await Promise.all(
       enabled.map((file) => planProjectChange(join(dir, file), contents[file], within))
     );
+    // Сверяем копии с последней записью до обновления или удаления отключённых файлов.
+    if (
+      !out ||
+      dir === resolve(config.rootDir, config.output || 'tokenbook-static') ||
+      (config.context?.dir && dir === resolve(config.rootDir, config.context.dir))
+    ) {
+      const marker = await planProjectChange<string>(join(dir, '.tokenbook-context'), '', within);
+      const prefix = 'tokenbook context\n';
+      if (
+        marker.before !== null &&
+        (typeof marker.before !== 'string' || !marker.before.startsWith(prefix))
+      ) {
+        throw new Error(`Unexpected file: ${marker.file}`);
+      }
+      let previous: Record<string, string> = {};
+      if (typeof marker.before === 'string') {
+        try {
+          previous = JSON.parse(marker.before.slice(prefix.length));
+        } catch {
+          throw new Error(`Unexpected file: ${marker.file}`);
+        }
+        if (
+          !previous ||
+          typeof previous !== 'object' ||
+          Array.isArray(previous) ||
+          Object.entries(previous).some(
+            ([name, hash]) =>
+              !CONTEXT_FILES.some((file) => file === name) ||
+              typeof hash !== 'string' ||
+              !/^[a-f0-9]{64}$/.test(hash)
+          )
+        ) {
+          throw new Error(`Unexpected file: ${marker.file}`);
+        }
+      }
+      for (const [index, change] of changes.entries()) {
+        const name = enabled[index];
+        if (
+          automatic &&
+          change.before !== null &&
+          change.before !== change.after &&
+          !(typeof change.before === 'string' && previous[name] === fingerprint(change.before))
+        ) {
+          throw new Error(
+            `Cannot update ${change.file}. Choose another folder or regenerate the copies manually.`
+          );
+        }
+      }
+      for (const name of CONTEXT_FILES) {
+        if (enabled.includes(name) || !previous[name]) continue;
+        const change = await planProjectChange<string>(join(dir, name), null, within);
+        if (typeof change.before === 'string' && fingerprint(change.before) === previous[name])
+          changes.push(change);
+      }
+      marker.after =
+        enabled.length ||
+        (marker.before !== null &&
+          (await lstat(join(dir, '.tokenbook-site')).catch(() => null))?.isFile())
+          ? prefix +
+            JSON.stringify(
+              Object.fromEntries(enabled.map((name) => [name, fingerprint(contents[name])]))
+            )
+          : null;
+      changes.push(marker);
+    }
     await commitProjectFiles(changes, {
+      verifyBefore: plan?.verifyBefore,
+      verifyAfter: plan?.verifyAfter,
       protect: {
+        configChange: plan?.change,
         config,
         configFile: typeof source === 'string' ? resolve(cwd ?? process.cwd(), source) : undefined,
       },
@@ -104,10 +204,32 @@ export interface GenerateWrite {
 export async function writeGenerated(
   source: string | TokenbookConfig,
   cwd?: string,
-  { keepExisting = false }: { keepExisting?: boolean } = {}
+  {
+    keepExisting = false,
+    saveItems,
+    expectedItems,
+  }: {
+    keepExisting?: boolean;
+    saveItems?: Settings['generate'];
+    expectedItems?: Settings['generate'];
+  } = {}
 ): Promise<GenerateWrite> {
   return withProjectLock(projectRoot(source, cwd), async () => {
-    const config = await loadConfig(source, cwd);
+    const plan =
+      saveItems === undefined
+        ? undefined
+        : await planSettings(
+            configFile(source, cwd),
+            { generate: saveItems },
+            expectedItems === undefined ? undefined : { generate: expectedItems }
+          );
+    const config = plan?.next ?? (await loadConfig(source, cwd));
+    if (
+      !plan &&
+      expectedItems !== undefined &&
+      !isDeepStrictEqual(settingsFromConfig(config).generate, expectedItems)
+    )
+      throw new SettingsRevisionError();
     const model = await buildModel(config);
     const files: GenerateWrite['files'] = [];
     const kept: string[] = [];
@@ -149,7 +271,10 @@ export async function writeGenerated(
       throw new Error('No file has a path: set it in Settings → Pages');
     }
     const result = await commitProjectFiles(changes, {
+      verifyBefore: plan?.verifyBefore,
+      verifyAfter: plan?.verifyAfter,
       protect: {
+        configChange: plan?.change,
         config,
         configFile: typeof source === 'string' ? resolve(cwd ?? process.cwd(), source) : undefined,
       },

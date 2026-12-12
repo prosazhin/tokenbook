@@ -25,6 +25,7 @@ import {
   AUDIT_CHECKS,
   CONTEXT_FILES,
   CONTEXT_PARTS,
+  DEFAULT_GENERATE_FORMAT,
   MCP_TOOLS,
   mcpMode,
   SITE_BLOCKS,
@@ -228,7 +229,7 @@ async function buildModelFromFiles(
     if (!raw) continue;
     const modeValues: Record<string, ModeValue> = {};
     const references = new Set<string>();
-    let type = raw.type ?? 'unknown';
+    let type: string | undefined;
     for (const [mode, { tokens: definitions, resolveToken }] of documents) {
       try {
         const resolved = resolveToken(raw.id);
@@ -238,7 +239,7 @@ async function buildModelFromFiles(
           configurable: true,
           writable: true,
         });
-        type = resolved.type;
+        type ??= resolved.type;
         for (const ref of resolved.references) if (ref !== raw.id) references.add(ref);
       } catch (error) {
         // Токен есть не во всех темах — пропускаем только «нет такого токена» про сам токен.
@@ -246,7 +247,13 @@ async function buildModelFromFiles(
         if (!missing) throw error;
       }
     }
-    const cssValues = new Set(Object.values(modeValues).map((item) => item.css));
+    type ??= raw.type ?? 'unknown';
+    // В сокращённой записи font нет letter-spacing.
+    const cssValues = new Set(
+      Object.values(modeValues).map((item) =>
+        item.fields ? JSON.stringify([item.css, item.fields]) : item.css
+      )
+    );
     tokens.push({
       id: raw.id,
       path: raw.path,
@@ -323,9 +330,12 @@ async function buildModelFromFiles(
 
   const sections: SectionModel[] = sectionConfigs
     .map((section, index) => {
-      const sectionGroups = section.tokens
+      const sectionGroups = [...new Set(section.tokens)]
         .map((key) => groupsById.get(key))
         .filter((group): group is GroupModel => Boolean(group))
+        .filter(
+          (group, _, groups) => !groups.some((parent) => group.id.startsWith(parent.id + '.'))
+        )
         .map((group) => {
           if ((index < explicitCount && section.automatic !== true) || !covered.size) return group;
           const tokens = allTokens(group);
@@ -385,7 +395,7 @@ async function buildModelFromFiles(
     ...(config.designMd ? { designMd: config.designMd } : {}),
     title: config.title ?? 'Tokenbook',
     brand: await loadBrand(config),
-    generate: config.generate?.length ? config.generate : [{ format: 'css' }],
+    generate: config.generate?.length ? config.generate : [{ format: DEFAULT_GENERATE_FORMAT }],
     // TOKENBOOK_MCP=off|on — переопределение флагом `--mcp` / `--no-mcp` команд dev, build, start.
     mcp:
       process.env.TOKENBOOK_MCP === 'off'
@@ -400,7 +410,7 @@ async function buildModelFromFiles(
       files: flags(CONTEXT_FILES, config.context?.files),
       include: flags(CONTEXT_PARTS, config.context?.include),
       dir: config.context?.dir ?? '',
-      sync: config.context?.sync === true,
+      sync: true,
     },
     site: flags(SITE_BLOCKS, config.site),
     card: flags(CARD_BLOCKS, config.card),

@@ -2,36 +2,19 @@ import { Badge, Checkbox, Field, Input, Toggle } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
 import type { ReactElement, ReactNode } from 'react';
 
-/** Метка функции, которая ещё может измениться. */
-export const ExperimentalBadge = ({ label }: { label: string }) => (
-  <Badge
-    size='xs'
-    color='warning'
-    theme='light'
-  >
-    {label}
-  </Badge>
-);
-
 /** Блок настроек без рамок и разделителей: заголовок, пояснение, под ними поля. */
 export const Group = ({
   title,
   hint,
-  badge,
   children,
 }: {
   title: string;
   hint?: string;
-  /** Метка рядом с заголовком, например «Эксперимент». */
-  badge?: string;
   children: ReactNode;
 }) => (
   <section className='tb:flex tb:flex-col tb:gap-y-20'>
     <div className='tb:flex tb:max-w-680 tb:flex-col tb:gap-y-4'>
-      <div className='tb:flex tb:flex-wrap tb:items-center tb:gap-x-8 tb:gap-y-4'>
-        <h2 className='tb:text-h20 tb:text-text-primary'>{title}</h2>
-        {badge && <ExperimentalBadge label={badge} />}
-      </div>
+      <h2 className='tb:text-h20 tb:text-text-primary'>{title}</h2>
       {hint && <p className='tb:text-t14 tb:text-text-primary'>{hint}</p>}
     </div>
     <div className='tb:min-w-0'>{children}</div>
@@ -40,7 +23,7 @@ export const Group = ({
 
 /** Вертикальный стек блоков настроек. */
 export const Groups = ({ children }: { children: ReactNode }) => (
-  <div className='tb:flex tb:flex-col tb:gap-y-40'>{children}</div>
+  <div className='tb:flex tb:flex-col tb:gap-y-48 tb:sm-min:gap-y-72'>{children}</div>
 );
 
 /** Поле формы: подпись, элемент ввода и пояснение под ним — через `Field` из дизайн-системы. */
@@ -137,10 +120,7 @@ export const KeyStatus = ({
   </div>
 );
 
-/**
- * Сетка вариантов-карточек вместо длинного столбца флажков: по две-три в ряд, у каждой — название,
- * пояснение и переключатель справа. Так делают списки настроек, когда пунктов много.
- */
+/** Короткие названия помещаются в три колонки, пояснениям оставляем больше места. */
 export const OptionGrid = ({
   children,
   columns = 2,
@@ -176,7 +156,7 @@ export const OptionCard = ({
   <div
     className={clsx(
       'tb:flex tb:rounded-12 tb:border tb:px-12 tb:py-8 tb:transition-colors tb:duration-150',
-      checked ? 'tb:border-primary-300 tb:bg-primary-50' : 'tb:border-secondary-200'
+      checked ? 'tb:border-primary-200' : 'tb:border-secondary-200'
     )}
   >
     <Toggle
@@ -220,7 +200,7 @@ export const GenerateFields = ({
 }) => (
   <div className='tb:-mx-12 tb:flex tb:flex-col'>
     {formats.map((format) => {
-      const item = value.find((entry) => entry.format === format);
+      const items = value.filter((entry) => entry.format === format);
       return (
         <div
           key={format}
@@ -228,7 +208,7 @@ export const GenerateFields = ({
         >
           <Checkbox
             size='s'
-            checked={Boolean(item)}
+            checked={items.length > 0}
             description={text.hints[format]}
             onChange={(on) =>
               onChange(
@@ -241,22 +221,23 @@ export const GenerateFields = ({
           >
             {text.formats[format]}
           </Checkbox>
-          {item && (
-            <div className='tb:px-12 tb:pb-8 tb:pl-40'>
+          {items.map((item, index) => (
+            <div
+              key={index}
+              className='tb:px-12 tb:pb-8 tb:pl-40'
+            >
               <Input size='s'>
                 <Input.Control
                   value={item.path}
                   placeholder={text.examples[format]}
                   aria-label={text.path}
                   onChange={(path) =>
-                    onChange(
-                      value.map((entry) => (entry.format === format ? { ...entry, path } : entry))
-                    )
+                    onChange(value.map((entry) => (entry === item ? { ...entry, path } : entry)))
                   }
                 />
               </Input>
             </div>
-          )}
+          ))}
         </div>
       );
     })}

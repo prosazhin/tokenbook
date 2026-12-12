@@ -32,8 +32,8 @@ const TOOLS = [
         section: { type: 'string', description: 'Section id from list_sections' },
         group: { type: 'string', description: 'Token id prefix, e.g. color.text' },
         type: { type: 'string', description: 'DTCG type, e.g. color or dimension' },
-        limit: { type: 'number', description: 'Default 100, at most 500' },
-        offset: { type: 'number', description: 'Default 0' },
+        limit: { type: 'integer', description: 'Default 100, at most 500' },
+        offset: { type: 'integer', description: 'Default 0' },
       },
     },
   },
@@ -45,7 +45,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         query: { type: 'string' },
-        limit: { type: 'number', description: 'Default 20' },
+        limit: { type: 'integer', description: 'Default 20' },
       },
       required: ['query'],
     },
@@ -59,7 +59,7 @@ const TOOLS = [
       properties: {
         value: { type: 'string', description: 'CSS colour or size' },
         mode: { type: 'string', description: 'Theme to compare in; default the first' },
-        limit: { type: 'number', description: 'Default 5, at most 20' },
+        limit: { type: 'integer', description: 'Default 5, at most 20' },
       },
       required: ['value'],
     },
@@ -172,7 +172,7 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
   const colorIn = (side: unknown, mode: string) => {
     const value = String(side ?? '').trim();
     const token = tokens.get(value.replace(/^\{|\}$/g, ''));
-    if (token) return token.modes[mode]?.css ?? Object.values(token.modes)[0]?.css;
+    if (token) return token.modes[mode]?.css;
     // Похоже на id токена (`color.txt.primary`), а токена нет: опечатка, а не «не тот формат цвета».
     if (/^\{?[\w$-]+(\.[\w$-]+)+\}?$/.test(value) || /^\{.*\}$/.test(value)) {
       throw new Error(`Token not found: ${value}. Try find_tokens.`);
@@ -207,33 +207,40 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
   if (name === 'list_tokens') {
     const group = String(args.group ?? '').trim();
     const type = String(args.type ?? '').trim();
-    const limit = Math.min(Math.max(Number(args.limit) || 100, 1), 500);
-    const offset = Math.max(Number(args.offset) || 0, 0);
-    const pool = args.section
-      ? sectionOf(args.section).groups.flatMap(allTokens)
-      : modelTokens(model).map(({ token }) => token);
+    const limit = Math.min(Math.max(Math.trunc(Number(args.limit)) || 100, 1), 500);
+    const offset = Math.max(Math.trunc(Number(args.offset)) || 0, 0);
+    const pool = modelTokens(
+      args.section ? { ...model, sections: [sectionOf(args.section)] } : model
+    );
     const matching = pool.filter(
-      (token) =>
+      ({ token }) =>
         (!group || token.id === group || token.id.startsWith(`${group}.`)) &&
         (!type || token.type === type)
     );
-    const owner = new Map(modelTokens(model).map(({ token, section }) => [token.id, section.id]));
+
     return {
       total: matching.length,
       offset,
-      items: matching.slice(offset, offset + limit).map((token) => ({
+      items: matching.slice(offset, offset + limit).map(({ token, section }) => ({
         id: token.id,
         type: token.type,
         cssVar: token.cssVar,
         value: Object.values(token.modes)[0]?.css,
-        section: owner.get(token.id),
+        section: section.id,
       })),
     };
   }
 
   if (name === 'list_rules') {
-    const keys = args.section
-      ? ruleTargets(sectionOf(args.section)).filter((key) => Object.hasOwn(model.rules, key))
+    const section = args.section ? sectionOf(args.section) : undefined;
+    const keys = section
+      ? [
+          ...new Set([
+            'index',
+            ...section.groups.flatMap((group) => ruleKeysFor(group.path)),
+            ...ruleTargets(section),
+          ]),
+        ].filter((key) => Object.hasOwn(model.rules, key))
       : Object.keys(model.rules);
     return keys.map((key) => ({ key, markdown: model.rules[key] }));
   }
@@ -267,13 +274,15 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
     const found = searchTokens(
       searchIndex(model),
       String(args.query ?? ''),
-      Number(args.limit) || 20
+      Math.max(1, Math.trunc(Number(args.limit)) || 20)
     );
     return found.map((item) => ({
       id: item.id,
       type: item.type,
       cssVar: item.cssVar,
-      value: item.matchedValue ?? item.value,
+      value:
+        Object.values(tokens.get(item.id)!.modes).find((mode) => mode.css === item.matchedValue)
+          ?.css ?? item.value,
       section: item.section,
     }));
   }
@@ -284,14 +293,14 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
     if (args.mode && !model.modes.includes(mode)) {
       throw new Error(`Unknown theme. Available: ${model.modes.join(', ')}`);
     }
-    const limit = Math.min(Math.max(Number(args.limit) || 5, 1), 20);
+    const limit = Math.min(Math.max(Math.trunc(Number(args.limit)) || 5, 1), 20);
     const surface = Object.hasOwn(model.surfaces, mode)
       ? colorIn(model.surfaces[mode], mode)
       : undefined;
     const near = nearestByValue(
       [...tokens.values()].flatMap((token) => {
-        const css = token.modes[mode]?.css ?? Object.values(token.modes)[0]?.css;
-        return css ? [{ id: token.id, type: token.type, css }] : [];
+        const css = token.modes[mode]?.css;
+        return css ? [{ id: token.id, type: token.modes[mode].type ?? token.type, css }] : [];
       }),
       value,
       { surface, limit }
@@ -326,7 +335,15 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
       values: Object.fromEntries(
         Object.entries(token.modes).map(([mode, value]) => [
           mode,
-          { css: value.css, aliases: value.aliases },
+          {
+            type: value.type !== token.type ? value.type : undefined,
+            css: value.css,
+            aliases: value.aliases,
+            usage:
+              token.type === 'typography' || value.type === 'typography'
+                ? cssUsage(token, mode)
+                : undefined,
+          },
         ])
       ),
       references: token.references,
@@ -335,11 +352,15 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
   }
 
   if (name === 'get_rules') {
-    const keys = args.id ? [...ruleKeysFor(find(args.id).path)] : [];
-    const section = args.id
-      ? modelTokens(model).find(({ token }) => token.id === find(args.id).id)?.section.id
-      : undefined;
-    return ['index', ...(section ? [section] : []), ...keys]
+    const token = args.id ? find(args.id) : undefined;
+    const sections = token
+      ? model.sections
+          .filter((section) =>
+            section.groups.some((group) => allTokens(group).some((item) => item.id === token.id))
+          )
+          .map((section) => section.id)
+      : [];
+    return ['index', ...sections, ...(token ? ruleKeysFor(token.path) : [])]
       .filter((key, index, list) => list.indexOf(key) === index && Object.hasOwn(model.rules, key))
       .map((key) => ({ key, markdown: model.rules[key] }));
   }
@@ -359,7 +380,10 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
           mode,
           ratio === null
             ? {
-                error: 'Not an sRGB colour (hex or rgb()), cannot compute',
+                error:
+                  fg === undefined || bg === undefined
+                    ? `Token has no value in theme ${mode}`
+                    : 'Not an sRGB colour (hex or rgb()), cannot compute',
                 foreground: fg,
                 background: bg,
               }

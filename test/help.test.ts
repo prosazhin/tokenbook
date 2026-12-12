@@ -47,7 +47,8 @@ describe('help', () => {
 
   it('keeps help anchors for the settings topics', () => {
     const ids = getHelpMessages('en').topics.settings.blocks.map((block) => block.id);
-    for (const topic of ['project', 'show', 'import', 'agents']) assert.ok(ids.includes(topic));
+    for (const topic of ['project', 'generate', 'show', 'import', 'agents'])
+      assert.ok(ids.includes(topic));
   });
 });
 

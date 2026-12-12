@@ -6,7 +6,6 @@ import type { SearchSource } from '../core/search.ts';
 import type { TokenbookModel } from '../core/types.ts';
 import type { Messages } from '../i18n.ts';
 import { getAuditMessages } from '../i18n-audit.ts';
-import { getEditMessages } from '../i18n-edit.ts';
 import { getHelpMessages, HELP_TOPICS } from '../i18n-help.ts';
 import { languageName } from '../i18n-custom.ts';
 import { getUiMessages } from '../i18n-ui.ts';
@@ -51,9 +50,6 @@ export const HELP = 'help';
 export const WELCOME = 'welcome';
 /** Все токены на одной странице: разделы — якоря. */
 export const TOKENS = TOKENS_PAGE;
-/** Блоки страницы настроек: якорь `/settings#<id>`. Языки и темы — в «Общем», разделы и страницы — вместе в «Страницах», импорт — в «Импорте». */
-import { SETTINGS_TABS } from './settings-tabs.ts';
-export { SETTINGS_TABS, type SettingsTab } from './settings-tabs.ts';
 /** Активного пункта нет: 404 (не id раздела, чтобы «Обзор» не подсвечивался). */
 export const NOT_FOUND = '#not-found';
 
@@ -64,12 +60,12 @@ interface MenuItem {
   href?: string;
   /** Подпункты-якоря внутри блока: группы раздела. */
   sub?: { id: string; title: string }[];
-  /** Группа, чьи пункты — якоря одной страницы (`settings`, `help`). */
+  /** Группа, чьи пункты — якоря одной страницы (`help`). */
   page?: string;
   count?: number;
   /** Режим правки: страница или раздел в сборку не попадёт. */
   unpublished?: boolean;
-  /** Подпункты: пункт раскрывается, а сам страницей не является (настройки, аудит). */
+  /** Подпункты: пункт раскрывается, а сам страницей не является (помощь, аудит). */
   children?: MenuItem[];
 }
 
@@ -126,12 +122,7 @@ export const buildMenu = (model: TokenbookModel, edit: boolean, t: Messages, rou
     ? [
         {
           title: t.settings,
-          page: SETTINGS,
-          children: SETTINGS_TABS.map((tab) => ({
-            id: tab,
-            href: `${href(route, SETTINGS)}#${tab}`,
-            title: getEditMessages(model).settingsTabs[tab],
-          })),
+          id: SETTINGS,
         },
         {
           title: getHelpMessages(model.locale).title,
@@ -154,11 +145,9 @@ const Sidebar = ({ model, active, search, route, chrome, edit = false, t }: Side
   const audit = getAuditMessages(model);
   const subItems =
     active === AUDIT
-      ? auditCheckIds(model)
-          .filter((id) => id !== 'usage')
-          .map((id) => ({ id: checkAnchor(id), title: audit.checks[id].nav }))
+      ? auditCheckIds(model).map((id) => ({ id: checkAnchor(id), title: audit.checks[id].nav }))
       : [];
-  /** Пункты-якоря одной страницы: разделы токенов, блоки настроек, темы помощи. */
+  /** Пункты-якоря одной страницы: разделы токенов, темы помощи. */
   const anchorMenu = (list: MenuItem[], page: string) => (
     <AnchorMenu
       items={list.map((item) => ({

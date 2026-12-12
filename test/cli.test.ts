@@ -11,9 +11,10 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { writeContext } from '../src/core/project-assets.ts';
 import type { ContextJson } from '../src/core/context.ts';
 import type { SearchIndex } from '../src/core/search.ts';
 import type { TokenCardData } from '../src/ui/TokenDialog.tsx';
@@ -44,6 +45,7 @@ describe('cli', () => {
           join(dir, 'converted')
         );
         assert.equal(result.status, 0, result.stderr || result.stdout);
+        assert.match(result.stdout, /"\.\.\/converted\/\*\.json"/);
         assert.ok(existsSync(join(dir, 'converted/input.json')));
         assert.equal(existsSync(join(project, '.tokenbook')), false);
       } finally {
@@ -91,6 +93,65 @@ describe('cli', () => {
     assert.equal(cli().status, 1);
   });
 
+  it('refuses to start a folder with only automatic context copies', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['base.json'] },
+      'base.json': { x: { $type: 'number', $value: 1 } },
+    });
+    const config = join(dir, 'tokenbook.config.json');
+    await writeContext(config, { automatic: true });
+    const result = spawnSync(
+      process.execPath,
+      ['bin/tokenbook.mjs', 'start', '--host', '127.0.0.1', '--config', config],
+      { encoding: 'utf8', timeout: 5000 }
+    );
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    assert.match(result.stderr, /No built site.*tokenbook build/);
+    assert.ok(existsSync(join(dir, 'tokenbook-static/tokens.json')));
+  });
+
+  it('builds after context generation and preserves unrelated files', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['base.json'] },
+      'base.json': { x: { $type: 'number', $value: 1 } },
+    });
+    const config = join(dir, 'tokenbook.config.json');
+    assert.equal(cli('context', '--config', config).status, 0);
+    const index = join(dir, 'tokenbook-static/index.html');
+    writeFileSync(index, 'Manual');
+    const blocked = cli('build', '--config', config);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /manual file/);
+    assert.equal(readFileSync(index, 'utf8'), 'Manual');
+    renameSync(index, join(dir, 'tokenbook-static/notes.txt'));
+    writeFileSync(join(dir, 'base.json'), JSON.stringify({ x: { $type: 'number', $value: 2 } }));
+    const build = cli('build', '--config', config);
+    assert.equal(build.status, 0, build.stderr);
+    assert.equal(readFileSync(join(dir, 'tokenbook-static/notes.txt'), 'utf8'), 'Manual');
+    assert.ok(existsSync(join(dir, 'tokenbook-static/index.html')));
+    writeFileSync(join(dir, 'base.json'), JSON.stringify({ x: { $type: 'number', $value: 3 } }));
+    const updated = await writeContext(config, { automatic: true });
+    assert.ok(updated.files.some((item) => item.file === 'tokens.json' && item.changed));
+  });
+
+  it('rejects invalid command arguments before starting the server or publishing', () => {
+    assert.match(cli('build', '--strict').stderr, /--check/);
+    assert.match(cli('build', 'check').stderr, /Unexpected build argument/);
+    assert.match(cli('start', '--port', 'oops').stderr, /65535/);
+  });
+
+  it('reports invalid config fields without a Node stack trace', async () => {
+    const dir = await fixture({});
+    const file = join(dir, 'tokenbook.config.json');
+    for (const config of [null, [], { basePath: 1 }, { output: 2 }]) {
+      writeFileSync(file, JSON.stringify(config));
+      const result = cli('build', '--check', '--config', file);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /must be a/);
+      assert.doesNotMatch(result.stderr, /TypeError/);
+    }
+  });
+
   it('fails check on warnings only with --strict', async () => {
     const dir = await fixture({
       'tokenbook.config.json': { source: ['tokens.json'], locale: 'en' },
@@ -107,6 +168,64 @@ describe('cli', () => {
     assert.match(plain.stdout, /0 errors, [1-9]\d* warnings?/);
     assert.equal(plain.status, 0);
     assert.equal(cli('check', '--strict', '--config', config).status, 1);
+    assert.equal(cli('build', '--check', '--strict', '--config', config).status, 1);
+  });
+
+  it('checks contrast and the static build without publishing the site', async () => {
+    const config = {
+      source: ['tokens.json'],
+      themes: { dark: ['dark.json'] },
+      contrast: [{ text: 'color.foreground', background: 'color.background' }],
+      output: 'site',
+    };
+    const dir = await fixture(
+      {
+        'tokenbook.config.json': config,
+        'tokens.json': {
+          color: {
+            $type: 'color',
+            foreground: { $value: '#000000' },
+            background: { $value: '#ffffff' },
+          },
+        },
+        'dark.json': { color: { foreground: { $value: '#ffffff' } } },
+        'site/index.html': 'Existing site',
+      },
+      '.tokenbook'
+    );
+    const run = () =>
+      spawnSync(process.execPath, [resolve('bin/tokenbook.mjs'), 'build', '--check'], {
+        cwd: dir,
+        encoding: 'utf8',
+      });
+
+    const contrastFailure = run();
+    assert.equal(contrastFailure.status, 1, contrastFailure.stderr || contrastFailure.stdout);
+    assert.match(contrastFailure.stdout, /✖ Text contrast/);
+    assert.match(contrastFailure.stdout, /dark/);
+    assert.equal(existsSync(join(dir, '.tokenbook/build')), false);
+
+    writeFileSync(
+      join(dir, 'dark.json'),
+      '{"color":{"background":{"$value":"#000000"},"foreground":{"$value":"#ffffff"}}}'
+    );
+    writeFileSync(
+      join(dir, 'tokenbook.config.json'),
+      JSON.stringify({ ...config, css: ['./broken.css'] })
+    );
+    writeFileSync(join(dir, 'broken.css'), '@import "./missing.css";');
+    const buildFailure = run();
+    assert.equal(buildFailure.status, 1, buildFailure.stderr || buildFailure.stdout);
+    assert.match(buildFailure.stderr, /missing\.css/);
+    assert.deepEqual(readdirSync(join(dir, '.tokenbook/build')), []);
+
+    writeFileSync(join(dir, 'broken.css'), ':root { color-scheme: light dark; }');
+    const success = run();
+    assert.equal(success.status, 0, success.stderr || success.stdout);
+    assert.match(success.stdout, /Static site build passed/);
+    assert.deepEqual(readdirSync(join(dir, '.tokenbook/build')), []);
+    assert.deepEqual(readdirSync(join(dir, 'site')), ['index.html']);
+    assert.equal(readFileSync(join(dir, 'site/index.html'), 'utf8'), 'Existing site');
   });
 
   it('audits tokens and exits with 1 on WCAG failures', () => {
@@ -831,7 +950,7 @@ require('node:module').syncBuiltinESMExports();
           source: ['tokens*.json'],
           locale: 'en',
           locales: ['en'],
-          context: { dir: 'exports', sync: true },
+          context: { dir: 'exports', sync: false },
         },
         'tokens.json': { space: { $type: 'dimension', base: { $value: px(4) } } },
         'rules/index.md': 'Original overview rule.',
@@ -877,6 +996,7 @@ require('node:module').syncBuiltinESMExports();
         id: 'space.base',
         contextSyncWarning: null,
       });
+      assert.ok(existsSync(join(dir, 'exports/tokens.json')));
       const updated = JSON.parse(readFileSync(join(dir, 'tokens.json'), 'utf8'));
       assert.deepEqual(updated.space.base.$value, px(8));
       assert.equal((await write({ 'tokens.json': '12px' }, allowed)).status, 409);
@@ -1022,6 +1142,17 @@ require('node:module').syncBuiltinESMExports();
         refreshed.tokens.find(({ id }) => id === 'space.extra')?.values.default.css,
         '64px'
       );
+
+      await t.test('updates copies in output without a context folder', async () => {
+        const response = await request(
+          { action: 'settings-patch', patch: { contextDir: '' } },
+          allowed
+        );
+        assert.equal((await response.json()).contextSyncWarning, null);
+        assert.ok(existsSync(join(dir, 'tokenbook-static/tokens.json')));
+        const restored = await request({ action: 'context', dir: 'exports' }, allowed);
+        assert.equal((await restored.json()).dir, 'exports');
+      });
 
       await t.test('syncs context copies only when the import is saved', async () => {
         const input = {
@@ -1254,7 +1385,12 @@ require('node:module').syncBuiltinESMExports();
     assert.ok(!existsSync(join(out, 'settings')));
     assert.ok(!existsSync(join(out, 'tokenbook-api')));
     assert.doesNotMatch(html, /href="\/help\//);
-    assert.doesNotMatch(readFileSync(join(out, 'audit', 'index.html'), 'utf8'), /href="\/help\//);
+    const audit = readFileSync(join(out, 'audit', 'index.html'), 'utf8');
+    assert.doesNotMatch(audit, /href="\/help\//);
+    assert.match(audit, /id="check-apca"/);
+    assert.match(audit, /data-tb-mode-item="light"/);
+    assert.match(audit, /data-tb-mode-item="dark"/);
+    assert.doesNotMatch(audit, /Показать остальные|<details\b/);
     // Код правки (режим dev) в статичный сайт не попадает: ни запросы к серверу правки, ни редакторы.
     const chunks = join(out, '_next', 'static', 'chunks');
     for (const name of readdirSync(chunks).filter((file) => file.endsWith('.js'))) {

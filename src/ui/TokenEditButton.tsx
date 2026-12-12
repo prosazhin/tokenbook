@@ -1,6 +1,6 @@
 'use client';
 
-import { PencilIcon } from '@heroicons/react/16/solid';
+import { PencilIcon, PlusIcon } from '@heroicons/react/16/solid';
 import { Button, Tooltip } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
 import { usePathname, useRouter } from 'next/navigation';
@@ -72,8 +72,9 @@ export const TokenCreateButton = () => {
   if (!edit || process.env.TOKENBOOK_BUILD === '1') return null;
   return (
     <Button
-      size='s'
+      size='xs'
       color='primary'
+      leftIcon={PlusIcon}
       className='tb:w-auto!'
       onClick={() => {
         const url = new URL(window.location.href);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { auditEntries, auditTokens } from '../src/core/audit.ts';
@@ -140,15 +140,30 @@ describe('copies of the context files', () => {
     });
     const file = join(dir, 'tokenbook.config.json');
     assert.equal((await writeContext(file)).dir, 'site');
-    await patchSettings(file, { contextDir: 'docs/ai', contextSync: true });
+    await patchSettings(file, { contextDir: 'docs/ai' });
     const config = JSON.parse(readFileSync(file, 'utf8'));
-    assert.deepEqual(config.context, { dir: 'docs/ai', sync: true });
+    assert.deepEqual(config.context, { dir: 'docs/ai' });
     assert.equal(config.output, 'site');
     const written = await writeContext(file);
     assert.equal(written.dir, 'docs/ai');
     assert.ok(existsSync(join(dir, 'docs/ai/tokens.json')));
-    await patchSettings(file, { contextDir: '', contextSync: false });
+    await patchSettings(file, { contextDir: '' });
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).context, undefined);
+  });
+
+  it('removes disabled copies and protects manual edits during auto sync', async () => {
+    const dir = await fixture({ ...files, 'tokenbook.config.json': { source: ['tokens/*.json'] } });
+    const config = join(dir, 'tokenbook.config.json');
+    await writeContext(config, { automatic: true });
+    const settings = await readSettings(config);
+    settings.context.files['tokens.md'] = false;
+    await writeSettings(config, settings);
+    await writeContext(config, { automatic: true });
+    assert.equal(existsSync(join(dir, 'tokenbook-static/tokens.md')), false);
+    const file = join(dir, 'tokenbook-static/DESIGN.md');
+    writeFileSync(file, 'Manual');
+    await assert.rejects(writeContext(config, { automatic: true }), /Cannot update/);
+    assert.equal(readFileSync(file, 'utf8'), 'Manual');
   });
 
   it('refuses a folder outside the config folder', async () => {

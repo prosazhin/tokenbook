@@ -58,11 +58,18 @@ export const formatColor = (value: unknown): string => {
   if (!isObject(value)) return String(value);
   const color = value as DtcgColor;
   const alpha = typeof color.alpha === 'number' ? color.alpha : 1;
-  const components = (color.components ?? []).map((item) => (item === 'none' ? 0 : item));
+  if (
+    !Array.isArray(color.components) ||
+    !color.components.every((item) => item === 'none' || Number.isFinite(item)) ||
+    (color.colorSpace !== undefined && typeof color.colorSpace !== 'string')
+  )
+    return JSON.stringify(value);
+  const components = color.components.map((item) => (item === 'none' ? 0 : item));
   const space = color.colorSpace ?? 'srgb';
 
   if (space === 'srgb' && components.length === 3) {
-    const hex = color.hex ?? `#${components.map(toHexByte).join('')}`;
+    const hex =
+      typeof color.hex === 'string' ? color.hex : `#${components.map(toHexByte).join('')}`;
     if (alpha >= 1) return hex.toLowerCase();
     const [r, g, b] = components.map((item) => Math.round(item * 255));
     return `rgb(${r} ${g} ${b} / ${round(alpha, 3)})`;
@@ -70,7 +77,7 @@ export const formatColor = (value: unknown): string => {
 
   const alphaPart = alpha < 1 ? ` / ${round(alpha, 3)}` : '';
   // hsl/hwb/lab/lch/oklab/oklch — свои функции CSS: `color(oklch …)` невалиден.
-  const percents = POLAR_PERCENTS[space];
+  const percents = Object.hasOwn(POLAR_PERCENTS, space) ? POLAR_PERCENTS[space] : undefined;
   if (percents) {
     const parts = components.map((item, index) =>
       percents.includes(index) ? `${round(item)}%` : `${round(item)}`
@@ -84,7 +91,11 @@ export const formatFontFamily = (value: unknown): string => {
   const list = Array.isArray(value) ? value : [value];
   return list
     .map((item) => String(item))
-    .map((item) => (GENERIC_FAMILIES.has(item) ? item : `'${item.replace(/'/g, "\\'")}'`))
+    .map((item) =>
+      GENERIC_FAMILIES.has(item.toLowerCase())
+        ? item
+        : `'${item.replace(/['\\]/g, '\\$&').replace(/[\r\n\f]/g, (char) => '\\' + char.charCodeAt(0).toString(16) + ' ')}'`
+    )
     .join(', ');
 };
 
@@ -141,6 +152,7 @@ export const formatFontWeight = (value: unknown): string =>
  */
 export const formatStrokeStyle = (value: unknown): string => {
   if (!isObject(value)) return String(value);
+  if (Array.isArray(value.dashArray) && value.dashArray.length === 0) return 'solid';
   const [first] = Array.isArray(value.dashArray) ? value.dashArray : [];
   const dash = isObject(first) && typeof first.value === 'number' ? first.value : null;
   return dash !== null && (dash <= 1 || (value.lineCap === 'round' && dash <= 2))
@@ -180,7 +192,9 @@ export const formatBorder = (value: unknown): string => {
 export const formatTransition = (value: unknown): string => {
   if (!isObject(value)) return String(value);
   return [
-    ...present(value.duration, formatDuration),
+    ...(value.duration === undefined && value.delay !== undefined
+      ? ['0ms']
+      : present(value.duration, formatDuration)),
     ...present(value.timingFunction, formatCubicBezier),
     ...present(value.delay, formatDuration),
   ].join(' ');
@@ -213,16 +227,20 @@ const TYPOGRAPHY_FIELDS: Record<string, (value: unknown) => string> = {
 
 export const formatTypographyFields = (value: unknown): Record<string, string> => {
   if (!isObject(value)) return {};
-  const fields: Record<string, string> = {};
-  for (const [key, item] of Object.entries(value)) {
-    fields[key] = (TYPOGRAPHY_FIELDS[key] ?? String)(item);
-  }
-  return fields;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      Object.hasOwn(TYPOGRAPHY_FIELDS, key) ? TYPOGRAPHY_FIELDS[key](item) : String(item),
+    ])
+  );
 };
 
 export const formatTypography = (value: unknown): string => {
   const fields = formatTypographyFields(value);
-  const size = fields.lineHeight ? `${fields.fontSize}/${fields.lineHeight}` : fields.fontSize;
+  const size =
+    fields.fontSize && fields.lineHeight
+      ? `${fields.fontSize}/${fields.lineHeight}`
+      : fields.fontSize;
   return [fields.fontWeight, size, fields.fontFamily].filter(Boolean).join(' ');
 };
 
@@ -269,13 +287,15 @@ export const luminance = (css: string): number | null => {
 };
 
 export const colorAlpha = (css: string): number => {
-  const match = css.match(/\/ ([\d.]+)\)$/);
-  return match ? Number(match[1]) : 1;
+  const parsed = parseColor(css);
+  if (parsed) return parsed[3];
+  const match = css.trim().match(/\/\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(%)?\s*\)$/i);
+  return match ? Math.max(0, Math.min(1, Number(match[1]) / (match[2] ? 100 : 1))) : 1;
 };
 
 /** Число в пикселях для визуальных шкал; `null`, если значение не в px/rem. */
 export const toPixels = (css: string): number | null => {
-  const match = css.match(/^(-?[\d.]+)(px|rem)?$/);
+  const match = css.match(/^(-?(?:\d+\.?\d*|\.\d+))(px|rem)?$/);
   if (!match) return null;
   const number = Number(match[1]);
   return match[2] === 'rem' ? number * 16 : number;

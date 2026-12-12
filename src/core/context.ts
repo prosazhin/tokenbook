@@ -130,7 +130,7 @@ const code = (value: string) => {
 
 /** Значение с первой ссылкой: `` `#2563eb` ← color.blue.600 ``. */
 const valueCell = (value: ModeValue | undefined) =>
-  value ? `${code(value.css)}${value.aliases[0] ? ` ← ${value.aliases[0]}` : ''}` : '—';
+  value ? `${code(value.css)}${value.aliases[0] ? ` ← ${cell(value.aliases[0])}` : ''}` : '—';
 
 const table = (head: string[], rows: string[][]) => [
   `| ${head.join(' | ')} |`,
@@ -327,7 +327,7 @@ function referenceMarkdown(
       m.contrastHint,
       '',
       ...table(
-        [m.text, m.background, ...model.modes],
+        [m.text, m.background, ...model.modes.map(cell)],
         model.contrast.map((pair) => [
           cell(pair.text),
           cell(pair.background),
@@ -383,6 +383,7 @@ export interface ContextToken {
   values: Record<
     string,
     {
+      type?: string;
       css: string;
       aliases: string[];
       value: unknown;
@@ -443,13 +444,12 @@ function jsonData(model: TokenbookModel, options?: ContextOptions): ContextJson 
         Object.entries(token.modes).map(([mode, value]) => [
           mode,
           {
+            ...(value.type && value.type !== token.type ? { type: value.type } : {}),
             css: value.css,
             aliases: value.aliases,
             value: value.value,
             fields: value.fields,
-            ...(token.type === 'typography' && cssUsage(token, mode) !== cssUsage(token)
-              ? { usage: cssUsage(token, mode) }
-              : {}),
+            ...(cssUsage(token, mode) !== cssUsage(token) ? { usage: cssUsage(token, mode) } : {}),
           },
         ])
       ),

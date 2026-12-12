@@ -2,6 +2,8 @@
 // (`[data-theme="dark"]`, `.dark`, `@media (prefers-color-scheme: dark)`). Имя `--color-primary-300`
 // становится путём `color.primary.300`, `var(--x)` — ссылкой `{x}`, тип угадывается по значению.
 
+import { angleInDegrees, parseSrgb } from './contrast.ts';
+
 type Json = Record<string, unknown>;
 
 export interface CssImport {
@@ -12,21 +14,21 @@ export interface CssImport {
   warnings: string[];
 }
 
+const LAYER = /^@layer(?:\s+[-\w.]+)?$/i;
 const BASE =
   /^(?:(?::root|html|:host)(?:\s*,\s*\.[\w-]+)*|:where\(\s*(?::root|html|:host)\s*\)|\*|@theme(?:\s+(?:inline|static))?)$/i;
 
 /** Тема по селектору: `[data-theme="dark"]`, `.dark`, `:root.dark`, `@media (prefers-color-scheme: dark)`. */
 const themeOf = (selector: string): string | null => {
-  const media = selector.match(/prefers-color-scheme:\s*(dark|light)/i);
+  const media = selector.match(/prefers-color-scheme\s*:\s*(dark|light)\b/i);
   if (media) return media[1].toLowerCase();
+  selector = selector.replace(/^(?::root)?:where\(([^()]+)\)$/, '$1');
   const attribute = selector.match(
-    /\[data-(?:theme|mode|color-scheme)\s*=\s*["']?([\w-]+)["']?\]/i
+    /^(?::root|html|body|:host)?\[data-(?:theme|mode|color-scheme)\s*=\s*["']?([\w-]+)["']?\]$/i
   );
   if (attribute) return attribute[1];
-  const className = selector.match(/\.([\w-]+)/);
-  const prefixedTheme = selector
-    .replace(/^(?::root)?:where\(([^()]+)\)$/, '$1')
-    .match(/^\.[\w-]+-theme-([\w-]+)$/i);
+  const className = selector.match(/^(?::root|html|body|:host)?\.([\w-]+)$/);
+  const prefixedTheme = selector.match(/^\.[\w-]+-theme-([\w-]+)$/i);
   if (prefixedTheme) return prefixedTheme[1];
   if (className && /^(dark|light|theme-[\w-]+|[\w-]+-theme)$/i.test(className[1])) {
     return className[1].replace(/^theme-|-theme$/i, '');
@@ -77,19 +79,22 @@ function declarations(text: string) {
   }
   function read(chunk: string) {
     const match = chunk.trim().match(/^--([\w-]+)\s*:\s*([\s\S]+)$/);
-    if (match) out.push({ selectors: [...stack], name: match[1], value: match[2].trim() });
+    if (match)
+      out.push({
+        selectors: stack.filter((selector) => !LAYER.test(selector)),
+        name: match[1],
+        value: match[2].trim(),
+      });
   }
   return out;
 }
 
-const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/;
-const DIMENSION = /^(-?(?:\d+\.?\d*|\.\d+))(px|rem)$/;
-const DURATION = /^(-?(?:\d+\.?\d*|\.\d+))(ms|s)$/;
+const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const DIMENSION = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|rem)$/i;
+const DURATION = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(ms|s)$/i;
 const HEX = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const FUNCTION = /^(rgba?|hsla?|oklch|oklab|lab|lch)\(\s*([^)]*)\)$/i;
-const VAR = /^var\(\s*--([\w-]+)\s*(?:,[^)]*)?\)$/;
-
-const num = (part: string) => (part.endsWith('%') ? parseFloat(part) / 100 : parseFloat(part));
+const VAR = /^var\(\s*--([\w-]+)\s*\)$/;
 
 /** Цвет DTCG 2025.10 из CSS: hex, rgb, hsl, oklch, oklab, lab, lch. */
 function color(value: string): Json | null {
@@ -108,24 +113,52 @@ function color(value: string): Json | null {
   const match = value.match(FUNCTION);
   if (!match) return null;
   const fn = match[1].toLowerCase().replace(/a$/, '');
-  const [channels, alphaPart] = match[2].split('/').map((part) => part.trim());
+  if (fn === 'rgb') {
+    const rgba = parseSrgb(value);
+    if (!rgba) return null;
+    return {
+      colorSpace: 'srgb',
+      components: rgba.slice(0, 3).map((channel) => Number((channel / 255).toFixed(4))),
+      ...(rgba[3] < 1 ? { alpha: rgba[3] } : {}),
+    };
+  }
+  const [channels, alphaPart, extra] = match[2]
+    .toLowerCase()
+    .split('/')
+    .map((part) => part.trim());
+  if (extra !== undefined) return null;
   const parts = channels.split(/[\s,]+/).filter(Boolean);
-  const alphaText = alphaPart ?? (parts.length === 4 ? parts.pop() : undefined);
+  const alphaText =
+    alphaPart ??
+    (fn === 'hsl' && channels.includes(',') && parts.length === 4 ? parts.pop() : undefined);
   if (parts.length !== 3) return null;
-  const alpha = alphaText === undefined ? 1 : num(alphaText);
-  const components =
-    fn === 'rgb'
-      ? parts.map((part) => (part.endsWith('%') ? parseFloat(part) / 100 : parseFloat(part) / 255))
-      : fn === 'hsl'
-        ? [parseFloat(parts[0]), parseFloat(parts[1]), parseFloat(parts[2])]
-        : fn === 'oklch' || fn === 'oklab'
-          ? [num(parts[0]), num(parts[1]), parseFloat(parts[2])]
-          : parts.map((part) => parseFloat(part));
+  const alpha =
+    alphaText === undefined
+      ? 1
+      : alphaText.endsWith('%')
+        ? Number(alphaText.slice(0, -1)) / 100
+        : Number(alphaText);
+  if (!Number.isFinite(alpha) || alphaText === '') return null;
+  const components = parts.map((part, index) => {
+    if ((fn === 'hsl' && index === 0) || (fn.endsWith('lch') && index === 2))
+      return angleInDegrees(part);
+    if (!part.endsWith('%')) return NUMBER.test(part) ? Number(part) : NaN;
+    const scale = fn.startsWith('ok')
+      ? index === 0
+        ? 1
+        : 0.4
+      : index === 0 || fn === 'hsl'
+        ? 100
+        : fn === 'lab'
+          ? 125
+          : 150;
+    return (Number(part.slice(0, -1)) * scale) / 100;
+  });
   if (components.some((part) => !Number.isFinite(part))) return null;
   return {
-    colorSpace: fn === 'rgb' ? 'srgb' : fn,
+    colorSpace: fn,
     components: components.map((part) => Number(part.toFixed(4))),
-    ...(alpha < 1 ? { alpha: Number(alpha.toFixed(4)) } : {}),
+    ...(alpha < 1 ? { alpha: Math.max(0, Number(alpha.toFixed(4))) } : {}),
   };
 }
 
@@ -133,32 +166,54 @@ function color(value: string): Json | null {
 function token(name: string, value: string): Json {
   const ref = value.match(VAR);
   if (ref) return { $value: `{${ref[1].split('-').filter(Boolean).join('.')}}` };
+  if (/^var\(/i.test(value)) return { $value: value };
   const asColor = color(value);
   if (asColor) return { $type: 'color', $value: asColor };
   const dimension = value.match(DIMENSION);
-  if (dimension)
-    return { $type: 'dimension', $value: { value: Number(dimension[1]), unit: dimension[2] } };
+  if (dimension && Number.isFinite(Number(dimension[1])))
+    return {
+      $type: 'dimension',
+      $value: { value: Number(dimension[1]), unit: dimension[2].toLowerCase() },
+    };
   const duration = value.match(DURATION);
-  if (duration)
-    return { $type: 'duration', $value: { value: Number(duration[1]), unit: duration[2] } };
+  if (duration && Number.isFinite(Number(duration[1])))
+    return {
+      $type: 'duration',
+      $value: { value: Number(duration[1]), unit: duration[2].toLowerCase() },
+    };
   const bezier = value.match(/^cubic-bezier\(([^)]*)\)$/i);
   if (bezier) {
-    const points = bezier[1].split(',').map((part) => Number(part.trim()));
-    if (points.length === 4 && points.every(Number.isFinite)) {
+    const points = bezier[1]
+      .split(',')
+      .map((part) => (NUMBER.test(part.trim()) ? Number(part) : NaN));
+    if (
+      points.length === 4 &&
+      points.every(Number.isFinite) &&
+      [points[0], points[2]].every((x) => x >= 0 && x <= 1)
+    ) {
       return { $type: 'cubicBezier', $value: points };
     }
   }
-  if (NUMBER.test(value)) {
+  if (NUMBER.test(value) && Number.isFinite(Number(value))) {
     return /weight/i.test(name)
       ? { $type: 'fontWeight', $value: Number(value) }
       : { $type: 'number', $value: Number(value) };
   }
-  if (/font|family/i.test(name) && !/size|weight|height|spacing/i.test(name)) {
+  if (
+    /font|family/i.test(name) &&
+    !/size|weight|height|spacing|(?:^|-)(?:style|stretch|feature|variation|variant|display|kerning)(?:-|$)/i.test(
+      name
+    )
+  ) {
     return {
       $type: 'fontFamily',
-      $value: value
-        .split(',')
-        .map((part) => part.trim().replace(/^['"]|['"]$/g, ''))
+      $value: (value.match(/(?:[^,'"\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')+/g) ?? [])
+        .map((part) =>
+          part
+            .trim()
+            .replace(/^['"]|['"]$/g, '')
+            .replace(/\\(['"\\])/g, '$1')
+        )
         .filter(Boolean),
     };
   }
@@ -204,14 +259,27 @@ export function fromCss(files: string[]): CssImport {
   const baseValues = new Map<string, string>();
   const themeValues = new Map<string, Map<string, string>>();
   const groups = new Set<string>();
+  const names = new Map<string, string>();
+  const priority = new Set<string>();
   const baseByFile = files.map((text) => {
     const base = new Map<string, string>();
-    for (const { selectors, name, value } of declarations(text)) {
+    for (const { selectors, name, value: raw } of declarations(text)) {
       const path = name.split('-').filter(Boolean);
       if (path.length === 0) continue;
-      const theme = selectors
-        .map((selector) => (BASE.test(selector) ? null : themeOf(selector)))
-        .find(Boolean);
+      const scopes = selectors.filter((selector) => !BASE.test(selector)).map(themeOf);
+      if (scopes.includes(null)) {
+        skipped.add(selectors.at(-1)!);
+        continue;
+      }
+      const theme = scopes.find(Boolean);
+      const prior = names.get(path.join('.'));
+      if (prior && prior !== name)
+        throw new Error(`CSS variables --${prior} and --${name} map to the same token`);
+      names.set(path.join('.'), name);
+      const key = `${theme ?? ''}:${name}`;
+      const value = raw.replace(/\s*!\s*important\s*$/i, '');
+      if (value !== raw) priority.add(key);
+      else if (priority.has(key)) continue;
       if (theme) {
         let values = themeValues.get(theme);
         if (!values) {
@@ -219,12 +287,9 @@ export function fromCss(files: string[]): CssImport {
           themeValues.set(theme, values);
         }
         values.set(name, value);
-      } else if (selectors.length === 0 || selectors.every((selector) => BASE.test(selector))) {
+      } else {
         baseValues.set(name, value);
         base.set(name, value);
-      } else {
-        skipped.add(selectors.at(-1)!);
-        continue;
       }
       for (let size = 1; size < path.length; size++) groups.add(path.slice(0, size).join('.'));
     }

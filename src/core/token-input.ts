@@ -13,7 +13,7 @@ export interface ValueInput {
 }
 
 const SRGB_HEX = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const DIMENSION = /^(-?(?:\d+\.?\d*|\.\d+))\s*([a-z%]*)$/i;
+const DIMENSION = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([a-z%]*)$/i;
 const round = (value: number, digits = 4) => Number(value.toFixed(digits));
 
 const pretty = (raw: unknown): ValueInput => ({ text: JSON.stringify(raw, null, 2), json: true });
@@ -33,13 +33,14 @@ export function valueInput(type: string, raw: unknown): ValueInput {
       return { text: `${raw.value}${raw.unit}`, json: false };
     }
   }
-  if (type === 'cubicBezier' && Array.isArray(raw)) {
+  if (type === 'cubicBezier' && Array.isArray(raw) && raw.every(Number.isFinite)) {
     return { text: raw.join(', '), json: false };
   }
   if (
     type === 'fontFamily' &&
     Array.isArray(raw) &&
-    raw.every((item) => typeof item === 'string')
+    !/^[\[{]/.test(raw[0]) &&
+    raw.every((item) => typeof item === 'string' && item === item.trim() && !/[,"']/.test(item))
   ) {
     return { text: raw.join(', '), json: false };
   }
@@ -95,18 +96,35 @@ export function parseInput(type: string, text: string, raw: unknown): unknown {
     if (type === 'color' && value.startsWith('#')) {
       if (!SRGB_HEX.test(value))
         throw new Error(`Color must be #rgb, #rrggbb or #rrggbbaa: ${value}`);
-      result = srgbColor(value);
+      result =
+        isObject(raw) &&
+        raw.colorSpace === 'srgb' &&
+        raw.hex === value &&
+        (raw.alpha === undefined || raw.alpha === 1)
+          ? raw
+          : srgbColor(value);
     } else if (type === 'dimension' || type === 'duration') {
       const match = DIMENSION.exec(value);
       const unit = match?.[2] || (isObject(raw) && typeof raw.unit === 'string' ? raw.unit : '');
       if (match)
-        result = { value: Number(match[1]), unit: unit || (type === 'duration' ? 'ms' : 'px') };
-    } else if (typeof raw === 'number' && value !== '') {
+        result = {
+          ...(isObject(raw) && typeof raw.value === 'number' && typeof raw.unit === 'string'
+            ? raw
+            : {}),
+          value: Number(match[1]),
+          unit: unit || (type === 'duration' ? 'ms' : 'px'),
+        };
+    } else if (
+      (typeof raw === 'number' && value !== '') ||
+      (type === 'number' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value))
+    ) {
       result = Number(value);
       if (!Number.isFinite(result)) throw new Error(`Expected a number: ${value}`);
     } else if (type === 'strokeStyle' && /^[a-z]+$/.test(value)) {
       result = value;
     } else if (type === 'cubicBezier' && !value.startsWith('[') && !value.startsWith('{')) {
+      if (/(?:^|,)\s*,|,\s*$/.test(value))
+        throw new Error('Enter four coordinates without empty values');
       result = value
         .split(/[\s,]+/)
         .filter(Boolean)
@@ -114,13 +132,19 @@ export function parseInput(type: string, text: string, raw: unknown): unknown {
     } else if (
       type === 'fontFamily' &&
       !value.startsWith('[') &&
-      !value.startsWith('"') &&
+      !/^"(?:[^"\\]|\\.)*"$/.test(value) &&
       !value.startsWith('{')
     ) {
-      result = value
-        .split(',')
-        .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
-        .filter(Boolean);
+      const families: string[] = [];
+      let rest = value;
+      while (rest) {
+        const part =
+          /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^'",][^,]*?))\s*(?:,\s*|$)/.exec(rest);
+        if (!part) throw new Error('Check the quotes and commas in the font list');
+        families.push((part[1] ?? part[2] ?? part[3]).replace(/\\(['"\\])/g, '$1'));
+        rest = rest.slice(part[0].length);
+      }
+      result = families;
     }
     if (result === undefined) {
       try {

@@ -3,7 +3,8 @@
 
 import { readFile, stat } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
-import { glob } from 'tinyglobby';
+import { glob, convertPathToPattern } from 'tinyglobby';
+import { formatColor } from './color-format.ts';
 import { modelTokens } from './tree.ts';
 import { fieldVar, typographyFields } from './usage.ts';
 import type { ResolvedConfig, TokenbookModel } from './types.ts';
@@ -61,9 +62,8 @@ export async function scanUsage(
     if (token.type !== 'color' && token.type !== 'dimension') continue;
     for (const mode of Object.values(token.modes)) {
       let css = mode.css.trim().toLowerCase();
-      if (/^#[0-9a-f]{3}$/.test(css)) css = `#${[...css.slice(1)].map((c) => c + c).join('')}`;
-      if (/^#[0-9a-f]{4}$/.test(css)) css = `#${[...css.slice(1)].map((c) => c + c).join('')}`;
-      if (/^(#[0-9a-f]{6}|#[0-9a-f]{8}|\d+(\.\d+)?px)$/.test(css) && !byValue.has(css)) {
+      if (token.type === 'color') css = formatColor(css, 'hex');
+      if (/^(#[0-9a-f]{6}|#[0-9a-f]{8}|-?\d+(\.\d+)?px)$/.test(css) && !byValue.has(css)) {
         byValue.set(css, token.id);
       }
     }
@@ -72,7 +72,8 @@ export async function scanUsage(
   const found = new Set<string>();
   for (const path of options.paths) {
     const isFile = await stat(resolve(options.cwd, path)).then((info) => info.isFile());
-    const pattern = isFile ? path : `${path.replace(/\/+$/, '')}/**/*.{${EXTENSIONS}}`;
+    const literal = convertPathToPattern(path);
+    const pattern = isFile ? literal : `${literal.replace(/\/+$/, '')}/**/*.{${EXTENSIONS}}`;
     for (const file of await glob(pattern, { cwd: options.cwd, absolute: true, ignore: IGNORE })) {
       found.add(file);
     }
@@ -86,8 +87,11 @@ export async function scanUsage(
     const texts = await Promise.all(batch.map((file) => readFile(file, 'utf8')));
     for (const [offset, file] of batch.entries()) {
       const name = relative(options.cwd, file);
-      for (const [index, line] of texts[offset].split('\n').entries()) {
-        for (const match of line.matchAll(/--[\w-]+/g)) {
+      const code = texts[offset].replace(/\/\*[\s\S]*?\*\//g, (comment) =>
+        comment.replace(/[^\n]/g, ' ')
+      );
+      for (const [index, line] of code.split('\n').entries()) {
+        for (const match of line.matchAll(/--[\w\u0080-\u{10ffff}-]+/gu)) {
           const id = byVar.get(match[0]);
           if (!id || /^\s*:/.test(line.slice(match.index + match[0].length))) continue;
           const entry = uses.get(id) ?? { uses: 0, files: new Set<string>() };
@@ -96,7 +100,7 @@ export async function scanUsage(
           uses.set(id, entry);
         }
 
-        if (/^\s*(\/\/|\/?\*)/.test(line)) continue;
+        if (/^\s*(\/\/|\/\*)/.test(line)) continue;
         for (const match of line.matchAll(
           /(?<![\w&/])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b/gi
         )) {
@@ -111,9 +115,9 @@ export async function scanUsage(
             token: byValue.get(value),
           });
         }
-        for (const match of line.matchAll(/(?<![\w.-])(\d+(?:\.\d+)?)px\b/g)) {
-          const token = byValue.get(match[0].toLowerCase());
-          if (token && Number(match[1]) > 0) {
+        for (const match of line.matchAll(/(?<![\w.-])([+-]?(?:\d*\.)?\d+)px\b/gi)) {
+          const token = byValue.get(`${Number(match[1])}px`);
+          if (token && Number(match[1]) !== 0) {
             hardcoded.push({ file: name, line: index + 1, value: match[0], token });
           }
         }

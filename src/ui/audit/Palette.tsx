@@ -38,7 +38,9 @@ const PairRow = ({
   // Словами — то же, что на метке: «почти не отличить» только при частых формах дальтонизма (`merges`),
   // при редкой тританопии та же близость — «отличить трудно».
   const near = result.merges ? 0 : Math.max(distance, CVD_MERGE);
-  const closeness = a.checks.cvd.closeness(near < 0.06 ? 'same' : near < 0.1 ? 'hard' : 'apart');
+  const closeness = a.checks.cvd.closeness(
+    near < CVD_MERGE ? 'same' : near < CVD_HARD ? 'hard' : 'apart'
+  );
   const names = a.checks.cvd.families;
   return (
     <li className='tb:flex tb:flex-col tb:gap-y-8'>
@@ -47,7 +49,7 @@ const PairRow = ({
           <Swatch color={left.views[result.worst]} />
           <Swatch color={right.views[result.worst]} />
         </span>
-        <span className='tb:text-t14 tb:flex tb:min-w-0 tb:flex-1 tb:flex-wrap tb:items-center tb:gap-x-8 tb:gap-y-6'>
+        <span className='tb:text-t14 tb:flex tb:min-w-0 tb:flex-[1_1_208px] tb:flex-wrap tb:items-center tb:gap-x-8 tb:gap-y-6'>
           <span>
             {names[pair.a]} / {names[pair.b]}
           </span>
@@ -64,8 +66,8 @@ const PairRow = ({
           )}
         </span>
       </div>
-      <div className='tb:text-t14 tb:flex tb:items-center tb:gap-x-8'>
-        {/* Шкала различимости: чем длиннее полоса, тем легче отличить цвета; словами — справа. */}
+      <div className='tb:@container tb:text-t14 tb:flex tb:flex-wrap tb:items-center tb:gap-x-8 tb:gap-y-6'>
+        {/* Шкала различимости: чем длиннее полоса, тем легче отличить цвета; словами — рядом. */}
         <Gauge
           value={distance}
           max={0.3}
@@ -73,7 +75,9 @@ const PairRow = ({
           level={result.merges ? 'warning' : result.level}
           label={closeness}
         />
-        <span className='tb:w-144 tb:shrink-0 tb:text-right'>{closeness}</span>
+        <span className='tb:shrink-0 tb:@min-[340px]:w-144 tb:@min-[340px]:text-right'>
+          {closeness}
+        </span>
       </div>
     </li>
   );
@@ -85,94 +89,68 @@ export const CvdBlock = ({ data, model, a, link }: AuditProps & { data: CvdAudit
     data.families.some((family) => Object.hasOwn(family.modes, mode))
   );
   return (
-    <div className='tb:flex tb:flex-col tb:gap-y-12'>
-      <ModeGroup
-        modes={modes}
-        model={model}
-      >
-        {modes.map((mode) => (
-          <ThemePanel
-            key={mode}
-            mode={mode}
-            model={model}
-            single={modes.length === 1}
-          >
-            <div
-              className='tb:text-t14 tb:grid tb:items-center tb:gap-x-8 tb:gap-y-8'
-              style={{ gridTemplateColumns: 'minmax(168px, 1.4fr) repeat(4, minmax(0, 2fr))' }}
-            >
-              <span />
-              {VIEWS.map((view) => (
-                <span
-                  key={view}
-                  className='tb:text-tm14 tb:truncate'
+    <ModeGroup>
+      {modes.map((mode) => (
+        <ThemePanel
+          key={mode}
+          mode={mode}
+          model={model}
+          single={modes.length === 1}
+        >
+          <div className='tb:text-t14 tb:flex tb:flex-col tb:gap-y-16'>
+            {data.families.map((family) => {
+              const item = family.modes[mode];
+              if (!Object.hasOwn(family.modes, mode)) return null;
+              return (
+                <div
+                  key={family.id}
+                  className='tb:flex tb:flex-col tb:gap-y-8'
                 >
-                  {a.checks.cvd.views[view]}
-                </span>
-              ))}
-              {data.families.map((family) => {
-                const item = family.modes[mode];
-                if (!Object.hasOwn(family.modes, mode)) return null;
-                return (
-                  <div
-                    key={family.id}
-                    className='tb:contents'
-                  >
-                    <span className='tb:min-w-0'>
-                      <span className='tb:block'>{a.checks.cvd.families[family.id]}</span>
-                      <span className='tb:block'>
-                        <TokenId
-                          id={item.token}
-                          link={link}
-                        />
-                      </span>
-                    </span>
+                  <div className='tb:flex tb:flex-wrap tb:items-baseline tb:gap-x-8'>
+                    <span className='tb:text-tm14'>{a.checks.cvd.families[family.id]}</span>
+                    <TokenId
+                      id={item.token}
+                      link={link}
+                    />
+                  </div>
+                  <div className='tb:grid tb:grid-cols-2 tb:gap-8 tb:@min-[480px]:grid-cols-4'>
                     {VIEWS.map((view) => (
                       <span
                         key={view}
-                        aria-hidden
-                        title={item.views[view]}
-                        className='tb:border-secondary-200 tb:block tb:h-40 tb:rounded-6 tb:border'
-                        style={{ background: item.views[view] }}
-                      />
+                        className='tb:flex tb:flex-col tb:gap-4'
+                      >
+                        <span
+                          aria-hidden
+                          title={item.views[view]}
+                          className='tb:border-secondary-200 tb:block tb:h-32 tb:rounded-6 tb:border'
+                          style={{ background: item.views[view] }}
+                        />
+                        <span className='tb:text-t12 tb:wrap-anywhere'>
+                          {a.checks.cvd.views[view]}
+                        </span>
+                      </span>
                     ))}
                   </div>
-                );
-              })}
-            </div>
-            <ul className='tb:flex tb:flex-col tb:gap-y-16'>
-              {data.pairs.map((pair) => (
-                <PairRow
-                  key={`${pair.a}|${pair.b}`}
-                  pair={pair}
-                  mode={mode}
-                  data={data}
-                  model={model}
-                  a={a}
-                  link={link}
-                />
-              ))}
-            </ul>
-          </ThemePanel>
-        ))}
-      </ModeGroup>
-      <div className='tb:flex tb:flex-wrap tb:gap-8'>
-        <Badge
-          size='xs'
-          color='secondary'
-          theme='light'
-        >
-          {a.checks.cvd.scale}
-        </Badge>
-        <Badge
-          size='xs'
-          color='secondary'
-          theme='light'
-        >
-          {a.heuristic}
-        </Badge>
-      </div>
-    </div>
+                </div>
+              );
+            })}
+          </div>
+          <ul className='tb:flex tb:flex-col tb:gap-y-16'>
+            {data.pairs.map((pair) => (
+              <PairRow
+                key={`${pair.a}|${pair.b}`}
+                pair={pair}
+                mode={mode}
+                data={data}
+                model={model}
+                a={a}
+                link={link}
+              />
+            ))}
+          </ul>
+        </ThemePanel>
+      ))}
+    </ModeGroup>
   );
 };
 
@@ -323,13 +301,9 @@ const Strip = ({
   <li className='tb:flex tb:flex-col tb:gap-y-8'>
     <span className='tb:text-t14 tb:flex tb:flex-wrap tb:items-center tb:gap-x-8 tb:gap-y-8'>
       <code>{scale.id}</code>
-      <Badge
-        size='xs'
-        color='secondary'
-        theme='light'
-      >
+      <span className='tb:text-t14 tb:text-text-secondary tb:tabular-nums'>
         {mode === 'default' ? a.noTheme : modeTitle(mode, model)}
-      </Badge>
+      </span>
     </span>
     <span className='tb:flex tb:gap-x-2'>
       {scale.colors[mode].map((color, index) => (
@@ -378,20 +352,12 @@ export const ScaleBlock = ({ data, model, a, link }: AuditProps & { data: ScaleA
           >
             <h3 className='tb:text-tm16 tb:flex tb:flex-wrap tb:items-center tb:gap-x-8'>
               {a.checks.scale.cohort(cohort.scales.length)}
-              <Badge
-                size='xs'
-                color='secondary'
-                theme='light'
-              >
+              <span className='tb:text-t14 tb:text-text-secondary tb:tabular-nums'>
                 {mode === 'default' ? a.noTheme : modeTitle(mode, model)}
-              </Badge>
-              <Badge
-                size='xs'
-                color='secondary'
-                theme='light'
-              >
+              </span>
+              <span className='tb:text-t14 tb:text-text-secondary tb:tabular-nums'>
                 {`${a.checks.scale.spread} ${Math.max(...cohort.spread).toFixed(2)}`}
-              </Badge>
+              </span>
             </h3>
             <CohortChart
               cohort={cohort}

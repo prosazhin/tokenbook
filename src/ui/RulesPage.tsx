@@ -1,4 +1,4 @@
-import Link from './Link.tsx';
+import { SectionLinkButton } from './LinkButton.tsx';
 import { Suspense } from 'react';
 import { OVERVIEW_RULE } from '../core/rules.ts';
 import { allTokens, ruleKeysFor, ruleTargets } from '../core/tree.ts';
@@ -50,14 +50,6 @@ const RulesPage = ({ model, route, links, t }: RulesPageProps) => {
   const covered = [...tokens.values()].filter(({ token, section }) =>
     [section.id, ...ruleKeysFor(token.path)].some((key) => Object.hasOwn(model.rules, key))
   ).length;
-  const addRule = (section: SectionModel) => (
-    <RuleAdd
-      model={model}
-      ruleKey={section.id}
-      choices={ruleTargets(section).map((key) => ({ key, title: key }))}
-    />
-  );
-
   return (
     <article className='tb:flex tb:flex-col tb:gap-y-48'>
       <div className='tb:flex tb:flex-col tb:gap-y-24'>
@@ -124,14 +116,21 @@ const RulesPage = ({ model, route, links, t }: RulesPageProps) => {
           <Heading
             id={section.id}
             t={t}
-            action={addRule(section)}
+            action={
+              <div className='tb:flex tb:items-center tb:gap-x-8'>
+                <RuleAdd
+                  model={model}
+                  ruleKey={section.id}
+                  choices={ruleTargets(section).map((key) => ({ key, title: key }))}
+                />
+                <SectionLinkButton
+                  href={sectionHref(route, section.id)}
+                  label={t.rulesOpenTokens(section.title)}
+                />
+              </div>
+            }
           >
-            <Link
-              href={sectionHref(route, section.id)}
-              className='tb-link'
-            >
-              {section.title}
-            </Link>
+            {section.title}
           </Heading>
           <div className='tb:flex tb:flex-col tb:gap-y-24'>
             {top.map((key) => (

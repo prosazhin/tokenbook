@@ -1,5 +1,7 @@
 // DESIGN.md (Google Labs, alpha): пригодные для экспорта токены и правила из проекта.
 
+import { formatDuration, formatCubicBezier } from './format.ts';
+import { isObject } from './json.ts';
 import { parseColor } from './contrast.ts';
 import { OVERVIEW_RULE, replaceReferences, setHeadingLevel } from './rules.ts';
 import { allTokens, modelTokens, ruleKeysFor, ruleTargets } from './tree.ts';
@@ -43,7 +45,7 @@ const dimension = (value?: string) =>
 
 const duration = (value?: string) => {
   const match = value?.match(/^(-?(?:\d+\.?\d*|\.\d+))(ms|s)$/);
-  return match ? `${Number(match[1]) * (match[2] === 's' ? 1000 : 1)}ms` : undefined;
+  return match ? `${Number(match[2] === 's' ? `${match[1]}e3` : match[1])}ms` : undefined;
 };
 
 /** CLI Google 0.4 не читает color(). Сохраняем исходную запись в тексте и в tokens.json. */
@@ -59,9 +61,15 @@ export function designMd(model: TokenbookModel): string {
   const all = modelTokens(model).map(({ token }) => token);
   const byId = new Map(all.map((token) => [token.id, token]));
   const [base] = model.modes;
-  const colors = all.filter((token) => token.type === 'color');
+  const colors = all.filter((token) =>
+    Object.values(token.modes).some((value) => (value.type ?? token.type) === 'color')
+  );
   const typographyTokens = all.filter((token) => token.type === 'typography');
-  const shadows = all.filter((token) => token.type === 'shadow');
+  const depth = new Set(
+    model.sections
+      .filter((s) => s.view === 'opacity' || s.view === 'stroke')
+      .flatMap((s) => s.groups.flatMap(allTokens).map((t) => t.id))
+  );
   const motionIds = new Set(
     model.sections
       .filter((s) => s.view === 'motion')
@@ -76,6 +84,11 @@ export function designMd(model: TokenbookModel): string {
       !['color', 'typography', 'radius', 'shadow', 'opacity', 'stroke', 'motion'].includes(
         section.view
       )
+  );
+  const layoutIds = new Set(
+    layout
+      .filter((part) => ['scale', 'breakpoint', 'column', 'container'].includes(part.view))
+      .flatMap((part) => part.groups.flatMap(allTokens).map((token) => token.id))
   );
   const radius = new Set(
     model.sections
@@ -97,21 +110,25 @@ export function designMd(model: TokenbookModel): string {
     ? colors.find((token) => token.id === model.designMd?.primary)
     : colors.find((token) => /^(?:(?:colors?|brand)\.)?(?:action\.)?primary$/.test(token.id));
   const colorMap: Record<string, Yaml> = {};
-  const primaryColor = primary && exportColor(css(primary, base));
+  const primaryColor = primary?.type === 'color' ? exportColor(css(primary, base)) : undefined;
   if (primaryColor) addToken(colorMap, 'primary', primaryColor);
+  if (primary)
+    for (const mode of model.modes.slice(1)) {
+      if ((primary.modes[mode]?.type ?? primary.type) !== 'color') continue;
+      const value = exportColor(css(primary, mode));
+      if (value && value !== primaryColor) addToken(colorMap, `${mode}-primary`, value);
+    }
   for (const mode of model.modes) {
     for (const token of colors) {
+      if ((token.modes[mode]?.type ?? token.type) !== 'color') continue;
       const name = keyOf(token, /^colou?rs?$/i);
       const baseline = css(token, base);
       // При отсутствии значения в первой теме имя получает префикс существующей темы.
       const original = css(token, mode);
       if (!original || (mode !== base && original === baseline)) continue;
       const value = exportColor(original);
-      if (value && (mode !== base || token !== primary || name !== 'primary')) {
+      if (value && (token !== primary || name !== 'primary')) {
         addToken(colorMap, mode === base ? name : `${mode}-${name}`, value);
-      }
-      if (value && mode !== base && token === primary && name !== 'primary') {
-        addToken(colorMap, `${mode}-primary`, value);
       }
     }
   }
@@ -136,8 +153,9 @@ export function designMd(model: TokenbookModel): string {
         const key = keyOf(token, prefix);
         return mode === base ? key : `${mode}-${key}`;
       };
+      const type = value.type ?? token.type;
       const fields = value.fields ?? {};
-      if (token.type === 'typography') {
+      if (type === 'typography') {
         const entry: Record<string, Yaml> = {};
         for (const field of [
           'fontFamily',
@@ -163,17 +181,25 @@ export function designMd(model: TokenbookModel): string {
         }
         if (Object.keys(entry).length)
           addToken(typography, themedKey(/^(font|typography|text|type)$/i), entry);
-      } else if (token.type === 'dimension') {
+      } else if (type === 'dimension') {
         const item = dimension(value.css);
         if (item && radius.has(token.id))
           addToken(rounded, themedKey(/^(radius|rounded|corner|border-?radius)$/i), item);
         if (item && scale.has(token.id))
           addToken(spacing, themedKey(/^(space|spacing|size|sizes)$/i), item);
-      } else if (['duration', 'cubicBezier', 'transition'].includes(token.type)) {
+      } else if (['duration', 'cubicBezier', 'transition'].includes(type)) {
         const entry: Record<string, Yaml> = {};
-        const time = duration(token.type === 'duration' ? value.css : fields.duration);
-        const delay = duration(fields.delay);
-        const easing = token.type === 'cubicBezier' ? value.css : fields.timingFunction;
+        const transition = isObject(value.value) ? value.value : {};
+        const time = duration(
+          type === 'duration' ? value.css : formatDuration(transition.duration)
+        );
+        const delay = duration(formatDuration(transition.delay));
+        const easing =
+          type === 'cubicBezier'
+            ? value.css
+            : transition.timingFunction === undefined
+              ? undefined
+              : formatCubicBezier(transition.timingFunction);
         if (time) entry.duration = time;
         if (delay) entry.delay = delay;
         if (easing) entry.timingFunction = easing;
@@ -199,7 +225,7 @@ export function designMd(model: TokenbookModel): string {
   const ruleText = (markdown: string, level: number) =>
     setHeadingLevel(
       replaceReferences(
-        markdown.replace(/^( {0,3}(?:>[ \t]*)*(?:`{3,}|~{3,}))(?:yaml|yml)(?=[ \t]*$)/gm, '$1text'),
+        markdown.replace(/^( {0,3}(?:>[ \t]*)*(?:`{3,}|~{3,}))[ \t]*ya?ml(?=[ \t]*$)/gim, '$1text'),
         (id) => {
           const token = byId.get(id);
           return token ? `\`${id}\`` : null;
@@ -223,7 +249,7 @@ export function designMd(model: TokenbookModel): string {
       ? [`## ${title}`, '', ...rules, ...lines, ...(lines.length ? [''] : [])]
       : [];
   };
-  const overview = model.rules[OVERVIEW_RULE]?.trim();
+  const overview = model.rules[OVERVIEW_RULE];
 
   return [
     '---',
@@ -269,10 +295,14 @@ export function designMd(model: TokenbookModel): string {
     ...section('Typography', list(typographyTokens), ['typography']),
     ...section(
       'Layout',
-      list(all.filter((token) => scale.has(token.id))),
+      list(all.filter((token) => layoutIds.has(token.id))),
       layout.map((part) => part.view)
     ),
-    ...section('Elevation & Depth', list(shadows), ['shadow', 'opacity', 'stroke']),
+    ...section(
+      'Elevation & Depth',
+      list(all.filter((token) => token.type === 'shadow' || depth.has(token.id))),
+      ['shadow', 'opacity', 'stroke']
+    ),
     ...section('Shapes', list(all.filter((token) => radius.has(token.id))), ['radius']),
     ...section('Motion', list(timing), ['motion']),
     ...section("Do's and Don'ts", overview ? [ruleText(overview, 3)] : []),

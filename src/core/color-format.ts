@@ -17,7 +17,13 @@ export function formatColor(css: string, format: ColorFormat): string {
   const rgba = parseColor(css);
   if (!rgba) return css;
   const [r, g, b, a] = rgba;
-  const alpha = a < 1 ? round(a, 2) : null;
+  const compact = round(a, 2);
+  const alpha =
+    a === 1
+      ? null
+      : Math.round(compact * 255) === Math.round(a * 255) && (compact > 0 || a === 0) && compact < 1
+        ? compact
+        : round(a, 4);
   if (format === 'hex') {
     const hex = (value: number) => Math.round(value).toString(16).padStart(2, '0');
     return `#${hex(r)}${hex(g)}${hex(b)}${alpha === null ? '' : hex(a * 255)}`;

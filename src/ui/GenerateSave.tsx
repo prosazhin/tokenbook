@@ -4,7 +4,7 @@ import { Badge, Button } from '@prosazhin/pbcomponents';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { GenerateWrite } from '../core/project-assets.ts';
-import { GENERATE_FORMATS } from '../core/features.ts';
+import { DEFAULT_GENERATE_FORMAT, GENERATE_FORMATS } from '../core/features.ts';
 import { getEditMessages } from '../i18n-edit.ts';
 import { editRequest } from './edit-request.ts';
 import { useEdit } from './EditContext.tsx';
@@ -19,6 +19,7 @@ const FORMATS = GENERATE_FORMATS;
 const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
   const edit = useEdit();
   const router = useRouter();
+  const [saved, setSaved] = useState(items);
   const [value, setValue] = useState(items);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<GenerateWrite | null>(null);
@@ -26,22 +27,39 @@ const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
   if (!edit) return null;
   const all = getEditMessages(edit);
   const t = all.settingsPage;
-  const clean = value.map((item) => ({ ...item, path: item.path.trim() }));
-  const dirty = JSON.stringify(clean) !== JSON.stringify(items);
+  const clean = value
+    .map((item) => ({ ...item, path: item.path.trim() }))
+    .filter(
+      ({ format, path }, index, list) =>
+        list.findIndex((item) => item.format === format && item.path === path) === index
+    );
+  const dirty = JSON.stringify(clean) !== JSON.stringify(saved);
   const filled = clean.some((item) => item.path !== '');
 
   /** Один проход без промежуточных состояний: кнопка в загрузке, пока пишутся настройки и файлы; страница обновляется один раз в конце. */
   const run = async () => {
     setBusy(true);
     setError(null);
+    setResult(null);
     try {
-      if (dirty) {
+      if (dirty && !filled) {
         await editRequest(edit.endpoint, {
           action: 'settings-patch',
           patch: { generate: clean },
+          expected: { generate: saved },
         });
       }
-      setResult(await editRequest<GenerateWrite>(edit.endpoint, { action: 'generate' }));
+      if (filled)
+        setResult(
+          await editRequest<GenerateWrite>(edit.endpoint, {
+            action: 'generate',
+            items: dirty ? clean : undefined,
+            expectedItems: saved,
+          })
+        );
+      if (!clean.length) clean.push({ format: DEFAULT_GENERATE_FORMAT, path: '' });
+      setSaved(clean);
+      setValue(clean);
       router.refresh();
     } catch (caught) {
       setError((caught as Error).message);
@@ -61,7 +79,12 @@ const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
         <GenerateFields
           formats={FORMATS}
           value={value}
-          onChange={setValue}
+          onChange={(next) => {
+            if (busy) return;
+            setValue(next);
+            setResult(null);
+            setError(null);
+          }}
           text={{
             formats: t.generateFormats,
             hints: t.generateFormatHints,
@@ -73,7 +96,7 @@ const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
           <div className='tb:flex tb:flex-wrap tb:gap-8'>
             {result.files.map((file) => (
               <Badge
-                key={file.format}
+                key={file.path}
                 size='xs'
                 color={file.changed ? 'success' : 'secondary'}
                 theme='light'
@@ -97,7 +120,7 @@ const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
             size='m'
             color='primary'
             loading={busy}
-            disabled={!filled && !dirty}
+            disabled={busy || (!filled && !dirty)}
             onClick={() => void run()}
             className='tb:w-auto!'
           >

@@ -1,4 +1,4 @@
-import { Badge, Progress } from '@prosazhin/pbcomponents';
+import { Progress } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
 import { GRID_STEP, type GraphAudit, type GridAudit, type SystemAudit } from '../../core/audit.ts';
 import { AuditTable, Gauge, Rows, TagList, TokenId, type AuditProps } from './parts.tsx';
@@ -37,13 +37,9 @@ export const GraphBlock = ({ data, a, link }: AuditProps & { data: GraphAudit })
                 )}
               />
               {text.layers[layer]}
-              <Badge
-                size='xs'
-                color='secondary'
-                theme='light'
-              >
+              <span className='tb:text-t14 tb:text-text-secondary tb:tabular-nums'>
                 {data.layers[layer]}
-              </Badge>
+              </span>
             </li>
           ))}
         </ul>
@@ -69,8 +65,6 @@ export const GraphBlock = ({ data, a, link }: AuditProps & { data: GraphAudit })
               <TagList
                 ids={data.palette.unused}
                 link={link}
-                a={a}
-                limit={12}
               />
             </>
           )}
@@ -78,14 +72,9 @@ export const GraphBlock = ({ data, a, link }: AuditProps & { data: GraphAudit })
       )}
       {data.similar.length > 0 && (
         <div className='tb:flex tb:flex-col tb:gap-y-12'>
-          <div className='tb:flex tb:flex-col tb:gap-y-4'>
-            <h3 className='tb:text-tm16'>{text.similar}</h3>
-            <p className='tb:text-t14 tb:text-text-secondary'>{text.similarHint}</p>
-          </div>
+          <h3 className='tb:text-tm16'>{text.similar}</h3>
           <Rows
             items={data.similar}
-            limit={6}
-            a={a}
             render={(pair) => (
               <li
                 key={pair.ids.join('|')}
@@ -121,14 +110,11 @@ export const GraphBlock = ({ data, a, link }: AuditProps & { data: GraphAudit })
           <h3 className='tb:text-tm16'>{text.duplicates}</h3>
           <Rows
             items={data.duplicates}
-            limit={6}
-            a={a}
             render={(group) => (
               <li key={group.join('|')}>
                 <TagList
                   ids={group}
                   link={link}
-                  a={a}
                 />
               </li>
             )}
@@ -150,19 +136,13 @@ export const GridBlock = ({ data, a, link }: AuditProps & { data: GridAudit }) =
     <div className='tb:flex tb:flex-col tb:gap-y-24'>
       {space && (
         <div className='tb:flex tb:flex-col tb:gap-y-12'>
-          <div className='tb:flex tb:flex-col tb:gap-y-4'>
-            <h3 className='tb:text-tm16 tb:flex tb:flex-wrap tb:items-center tb:gap-x-8'>
-              {text.space}
-              <Badge
-                size='xs'
-                color={space.off > 0 ? 'secondary' : 'success'}
-                theme='light'
-              >
-                {`${text.offGrid}: ${space.off} / ${space.tokens.length}`}
-              </Badge>
-            </h3>
-            {space.off > 0 && <p className='tb:text-t14 tb:text-text-secondary'>{text.onlyOff}</p>}
-          </div>
+          <h3 className='tb:text-tm16 tb:flex tb:flex-wrap tb:items-center tb:gap-x-8'>
+            {text.space}
+            <span className='tb:text-t14 tb:text-text-secondary tb:tabular-nums'>
+              {`${text.offGrid}: ${space.off} / ${space.tokens.length}`}
+            </span>
+          </h3>
+
           {/* Только размеры вне сетки: полный список есть на странице раздела, здесь он прятал находки. */}
           {space.off > 0 && (
             <AuditTable
@@ -178,7 +158,7 @@ export const GridBlock = ({ data, a, link }: AuditProps & { data: GridAudit }) =
                   />,
                   <div
                     key='gauge'
-                    className='tb:flex tb:min-w-160'
+                    className='tb:flex tb:min-w-64 tb:sm-min:min-w-160'
                   >
                     <Gauge
                       value={token.px}
@@ -204,18 +184,15 @@ export const GridBlock = ({ data, a, link }: AuditProps & { data: GridAudit }) =
           <h3 className='tb:text-tm16 tb:flex tb:flex-wrap tb:items-center tb:gap-x-8'>
             {text.type}
             {(type.modular !== null || steps.length > 0) && (
-              <Badge
-                size='xs'
-                color='secondary'
-                theme='light'
-              >
+              <span className='tb:text-t14 tb:text-text-secondary tb:tabular-nums'>
                 {type.modular !== null
                   ? text.modular(type.modular)
                   : text.manual(Math.min(...steps), Math.max(...steps))}
-              </Badge>
+              </span>
             )}
           </h3>
           <AuditTable
+            stackTokens
             head={[text.type, '', text.ratio, a.token]}
             rows={type.sizes.map((size, index) => [
               <span
@@ -249,8 +226,6 @@ export const GridBlock = ({ data, a, link }: AuditProps & { data: GridAudit }) =
                 key='tokens'
                 ids={size.ids}
                 link={link}
-                a={a}
-                limit={Infinity}
               />,
             ])}
           />
@@ -262,8 +237,6 @@ export const GridBlock = ({ data, a, link }: AuditProps & { data: GridAudit }) =
           <TagList
             ids={type.small}
             link={link}
-            a={a}
-            limit={Infinity}
           />
         </div>
       )}
@@ -299,7 +272,7 @@ export const SystemBlock = ({ data, a, link }: AuditProps & { data: SystemAudit 
     <div className='tb:flex tb:flex-col tb:gap-y-12'>
       <div className='tb:flex tb:flex-col tb:gap-y-4'>
         <h3 className='tb:text-tm16'>{title}</h3>
-        <p className='tb:text-t14 tb:text-text-secondary'>{hint}</p>
+        <p className='tb:text-t14 tb:text-text-primary tb:max-w-680'>{hint}</p>
       </div>
       {body}
     </div>
@@ -330,7 +303,6 @@ export const SystemBlock = ({ data, a, link }: AuditProps & { data: SystemAudit 
           <TagList
             ids={data.themes!}
             link={link}
-            a={a}
           />
         )}
       {data.focus.length > 0 &&
@@ -364,7 +336,6 @@ export const SystemBlock = ({ data, a, link }: AuditProps & { data: SystemAudit 
           <TagList
             ids={data.shadows!}
             link={link}
-            a={a}
           />
         )}
     </div>

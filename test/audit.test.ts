@@ -247,6 +247,11 @@ describe('audit checks', async () => {
 
   it('keeps APCA as a reference: no status of its own and no menu item', async () => {
     assert.equal(audit.apca?.level, 'ok');
+    assert.ok(
+      auditCheckIds(
+        await modelFrom(FILES, { contrast: CONTRAST, audit: { text: false } })
+      ).includes('apca')
+    );
     assert.ok(!auditCheckIds(await modelFrom(FILES)).includes('apca'));
   });
 

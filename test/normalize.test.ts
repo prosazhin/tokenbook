@@ -147,3 +147,35 @@ describe('foreign token files', () => {
     assert.equal(model.sections[0].title.length > 0, true);
   });
 });
+
+describe('normalization edge cases', () => {
+  it('inherits legacy group types and trims colors', () => {
+    assert.deepEqual(normalizeTokens({ sizes: { type: 'dimension', gap: { value: '4px' } } }), {
+      sizes: { $type: 'dimension', gap: { $value: { value: 4, unit: 'px' } } },
+    });
+    assert.deepEqual(
+      normalizeTokens({ a: { $value: ' #fff ' } }),
+      normalizeTokens({ a: { $value: '#fff' } })
+    );
+  });
+  it('splits references consistently without rewriting prose or extensions', () => {
+    const data = {
+      $description: 'Use {a--b}',
+      $extensions: { vendor: '{a--b}' },
+      $value: '{a--b}',
+    };
+    const tree = normalizeTokens({ 'a--b': { $value: 1 }, alias: data }, { nameSeparator: '-' });
+    assert.deepEqual(tree.alias, { ...data, $value: '{a.b}' });
+  });
+  it('reports lost names and collisions instead of overwriting tokens', () => {
+    assert.throws(
+      () => normalizeTokens({ '---': { $value: 1 } }, { nameSeparator: '-' }),
+      /Empty token/
+    );
+    assert.throws(
+      () =>
+        normalizeTokens({ 'a-b': { $value: 1 }, a: { b: { $value: 2 } } }, { nameSeparator: '-' }),
+      /Duplicate token/
+    );
+  });
+});

@@ -21,9 +21,8 @@ const CssPage = async ({ model, t }: CssPageProps) => {
     process.env.TOKENBOOK_BUILD === '1' ? null : (await import('./GenerateSave.tsx')).default;
   const blocks = cssBlocks(model);
   const files = model.generate.flatMap((item) => {
-    const name = item.path
-      ? basename(item.path) || GENERATE_FILES[item.format]
-      : GENERATE_FILES[item.format];
+    const path = item.path?.trim();
+    const name = path && !/[\\/]$/.test(path) ? basename(path) : GENERATE_FILES[item.format];
     const main = { name, content: generateFile(model, item.format) };
     // CSS с несколькими темами — ещё и по одной теме: блок можно скопировать отдельно.
     if (item.format !== 'css' || blocks.length < 2) return [main];
@@ -40,7 +39,7 @@ const CssPage = async ({ model, t }: CssPageProps) => {
     <article className='tb:flex tb:flex-col tb:gap-y-32'>
       <PageHeader
         title={t.cssPage}
-        help={{ topic: 'settings', block: 'general' }}
+        help={{ topic: 'settings', block: 'generate' }}
       />
       {GenerateSave && model.preview && (
         <GenerateSave

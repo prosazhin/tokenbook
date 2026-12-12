@@ -24,6 +24,7 @@ export type AuditCheckId = (typeof AUDIT_CHECKS)[number];
 
 /** Форматы файлов стилей (`generate`): веб и мобильные платформы. */
 export const GENERATE_FORMATS = ['css', 'tailwind', 'scss', 'less', 'swift', 'android'] as const;
+export const DEFAULT_GENERATE_FORMAT = 'css';
 
 /** Файлы контекста для ИИ. */
 export const CONTEXT_FILES = [

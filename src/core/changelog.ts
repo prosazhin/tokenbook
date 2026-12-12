@@ -14,10 +14,16 @@ const isDiff = (value: unknown): value is TokenDiff => {
     diff !== null &&
     diff.format === 1 &&
     (diff.name === undefined || typeof diff.name === 'string') &&
-    (diff.date === undefined || typeof diff.date === 'string') &&
+    (diff.date === undefined ||
+      (typeof diff.date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(diff.date) &&
+        Number.isFinite(Date.parse(diff.date)) &&
+        new Date(diff.date).toISOString().slice(0, 10) === diff.date)) &&
     (diff.recordedAt === undefined ||
       (typeof diff.recordedAt === 'string' &&
-        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$/.test(diff.recordedAt) &&
+        /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$/.test(
+          diff.recordedAt
+        ) &&
         Number.isFinite(Date.parse(diff.recordedAt)) &&
         diff.date === diff.recordedAt.slice(0, 10))) &&
     [diff.from, diff.to].every(

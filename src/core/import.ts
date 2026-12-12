@@ -412,7 +412,9 @@ async function stored(rootDir: string): Promise<Stored> {
 /** Ключ файла из адреса `figma.com/design/<ключ>/…` (или `file`, `make`, `board`) либо сам ключ. */
 export function figmaFileKey(value: string): string {
   const text = value.trim();
-  const fromUrl = text.match(/figma\.com\/(?:design|file|make|board|proto)\/([\w-]+)/)?.[1];
+  const fromUrl = text.match(
+    /^(?:https?:\/\/)?(?:www\.)?figma\.com\/(?:design|file|make|board|proto)\/([\w-]+)(?=[/?#]|$)/i
+  )?.[1];
   const key = fromUrl ?? text;
   if (key && !/^[\w-]+$/.test(key)) throw new Error('This does not look like a Figma file key');
   return key;

@@ -15,11 +15,11 @@ interface SettingsPageProps {
 }
 
 /**
- * Страница «Настройки» (`tokenbook dev`): все блоки подряд, меню ведёт к ним по якорям.
+ * Страница «Настройки» (`tokenbook dev`): вкладки с общей формой.
  * Форма одна и сохраняется в tokenbook.config.json, файл Figma — отдельно, в .tokenbook/.
  */
 const SettingsPage = ({ model, settings, figma, t }: SettingsPageProps) => (
-  <article className='tb:flex tb:flex-col tb:gap-y-40'>
+  <article className='tb:flex tb:flex-col tb:gap-y-24'>
     <PageHeader
       title={t.settings}
       help={{ topic: 'settings' }}

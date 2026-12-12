@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // CLI: собирает из конфига временное Next.js-приложение в .tokenbook/ и запускает его.
 //   tokenbook dev   [--config tokenbook.config.json] [--port 3000] [--mcp | --no-mcp]
-//   tokenbook build [--config tokenbook.config.json] [--out tokenbook-static] [--mcp | --no-mcp]
+//   tokenbook build [--config tokenbook.config.json] [--out tokenbook-static] [--check [--strict]] [--mcp | --no-mcp]
 //   tokenbook check [--config tokenbook.config.json] [--json] [--strict]
 //   tokenbook audit [--config tokenbook.config.json] [--json]
 //   tokenbook import (tokens-studio <file|dir> | figma-variables <file> | css <file|dir> | yaml <file|dir>) [--out tokens]
@@ -40,34 +40,35 @@ import { canPublishSite, publishSite, recoverSite } from './site-publication.mjs
 
 const HELP = `tokenbook — сайт-документация из дизайн-токенов (DTCG)
 
-Команды:
-  tokenbook init     создать проект в текущей папке и открыть сайт: дальше настройка идёт по шагам там.
-                     --terminal — вопросы в терминале, --yes — без вопросов, --github — публикация на GitHub Pages
-  tokenbook dev      открыть сайт на своём компьютере: правка токенов и правил на страницах, «Настройки» и «Помощь»
-  tokenbook build    собрать статичный сайт
-  tokenbook start    запустить собранный сайт и MCP-сервер на своём домене. Сначала tokenbook build, затем
-                     tokenbook start --port 8080 за вашим доменом (nginx, Docker, любой хостинг с Node)
-  tokenbook check    проверить токены: ссылки, типы, значения, темы
-  tokenbook audit    проверить значения: контраст, дальтонизм, шкалы, сетку, полноту.
-                     Код выхода 1, если есть нарушения WCAG
-  tokenbook usage    найти токены в коде: какие не используются и где значение написано вручную.
-                     Папки берутся из ключа usage в конфиге, без него — текущая папка
-  tokenbook import   перевести токены в DTCG: tokens-studio <файл|папка>, figma-variables <файл>,
-                     css <файл|папка> или yaml <файл|папка>
-  tokenbook context  собрать файлы для ИИ: llms.txt, llms-full.txt, tokens.md, tokens.json, DESIGN.md
-  tokenbook diff     сравнить два состояния токенов (Markdown или JSON)
-  tokenbook mcp      проверить MCP-сервер на localhost до публикации. Рабочий сервер — tokenbook start
+Команды
+  tokenbook init     создать конфиг и стартовые файлы, запустить настройку на сайте
+                     --terminal для вопросов в терминале, --yes для стандартных ответов
+  tokenbook dev      запустить локальный редактор токенов, правил и настроек
+  tokenbook check    проверить конфиг, типы, значения и ссылки во всех темах
+  tokenbook audit    проверить контраст, палитру, шкалы, сетку и состояния
+                     при нарушениях контраста команда возвращает код 1
+  tokenbook usage    найти CSS-переменные и значения, заданные вручную
+                     укажите пути после команды, иначе проверяются пути из usage или текущая папка
+  tokenbook import   преобразовать файлы в JSON DTCG без изменения конфига
+                     укажите формат и путь, например tokenbook import css ./styles --out tokens
+                     tokens-studio, css и yaml принимают файл или папку, figma-variables — один файл
+  tokenbook diff     сравнить токены с версией из Git (--git HEAD) или другим проектом (--from)
+  tokenbook build    собрать статический сайт
+                     с --check проверить токены, контраст и сборку во временной папке
+  tokenbook start    запустить собранный сайт и MCP на Node.js. Сначала выполните tokenbook build
+  tokenbook context  сохранить llms.txt, llms-full.txt, tokens.md, tokens.json и DESIGN.md
+  tokenbook mcp      запустить MCP на localhost для проверки без сборки сайта
 
-Опции:
+Опции
   -c, --config <путь>     конфиг, по умолчанию tokenbook.config.json
   -o, --out <путь>        build, context: папка, по умолчанию из конфига или tokenbook-static;
-                          diff: файл, без него — вывод в терминал
+                          import: папка, по умолчанию tokens. Для diff укажите файл отчёта
   -p, --port <порт>       dev, start, mcp: порт, по умолчанию 3000 (для start — ещё переменная PORT)
       --base-path <путь>  build, dev, start: basePath вместо ключа в конфиге, например /v1.2.0 для версии сайта
-      --mcp, --no-mcp     dev, build, start: включить или выключить MCP-сервер. Сильнее ключа mcp в конфиге
+      --mcp, --no-mcp     dev, build, start: переопределить настройку mcp для этой команды
       --host <адрес>      start: адрес, по умолчанию 0.0.0.0 (все интерфейсы)
       --json              check, audit, usage, diff: вывод в JSON
-      --strict            check: код выхода 1 и при предупреждениях — для CI
+      --strict            check, build --check: вернуть код 1 и при предупреждениях о токенах
       --git <ref>         diff: сравнить конфиг из git (коммит, ветку, тег) с текущим
       --from <путь>       diff: старая версия — конфиг или папка с конфигом того же имени
       --to <путь>         diff: новая версия, по умолчанию --config
@@ -103,6 +104,7 @@ try {
       out: { type: 'string', short: 'o' },
       port: { type: 'string', short: 'p' },
       json: { type: 'boolean' },
+      check: { type: 'boolean' },
       strict: { type: 'boolean' },
       version: { type: 'boolean', short: 'v' },
       mcp: { type: 'boolean' },
@@ -180,6 +182,17 @@ if (!COMMANDS.includes(command)) {
     `Unknown command: ${command}.${close ? ` Did you mean "${close[1]}"?` : ''} Run tokenbook --help to see all commands`
   );
 }
+if (args.check && command !== 'build') fail('Use --check with `tokenbook build`');
+
+if (command === 'build' && args.strict && !args.check)
+  fail('Use --strict with `tokenbook build --check`');
+if (command === 'build' && positionals.length > 1)
+  fail(`Unexpected build argument: ${positionals[1]}`);
+if (
+  args.port !== undefined &&
+  (!/^\d+$/.test(args.port) || Number(args.port) < 1 || Number(args.port) > 65535)
+)
+  fail('Use a port between 1 and 65535');
 
 const cwd = process.cwd();
 const configPath = resolve(cwd, args.config);
@@ -202,6 +215,11 @@ if (needsConfig) {
     fail(`Invalid JSON in ${configPath}: ${error.message}. Fix the file and run the command again`);
   }
 }
+if (!config || typeof config !== 'object' || Array.isArray(config))
+  fail(`${configPath} must be a JSON object`);
+if (config.basePath != null && typeof config.basePath !== 'string')
+  fail('basePath must be a string');
+if (config.output != null && typeof config.output !== 'string') fail('output must be a string');
 const workRoot = join(cwd, '.tokenbook', command);
 const basePath = (args['base-path'] ?? config.basePath ?? '').replace(/\/+$/, '');
 const outDir = resolve(args.out ? cwd : configDir, args.out ?? config.output ?? 'tokenbook-static');
@@ -240,14 +258,28 @@ async function loadCore() {
 
 // ─── Проверка ────────────────────────────────────────────────────────────────
 
-if (command === 'check') {
+if (command === 'check' || args.check) {
   const core = await loadCore();
+  const resolvedConfig = await core.loadConfig(configPath);
   const report = await core
-    .checkTokens(await core.loadConfig(configPath))
+    .checkTokens(resolvedConfig)
     .catch((error) => fail(error.message.replace(/^\[tokenbook\] /, '')));
-  console.log(args.json ? JSON.stringify(report, null, 2) : core.formatCheckReport(report, cwd));
+  console.log(
+    command === 'check' && args.json
+      ? JSON.stringify(report, null, 2)
+      : core.formatCheckReport(report, cwd)
+  );
   const failing = report.errors.length > 0 || (args.strict && report.warnings.length > 0);
-  await finish(failing ? 1 : 0);
+  if (failing || command === 'check') await finish(failing ? 1 : 0);
+
+  const model = await core
+    .buildModel(resolvedConfig)
+    .catch((error) => fail(error.message.replace(/^\[tokenbook\] /, '')));
+  const audit = core.auditTokens(model);
+  if (core.auditFails(model, audit)) {
+    console.log(core.formatAuditReport(model, audit));
+    await finish(1);
+  }
 }
 
 // ─── Аудит ───────────────────────────────────────────────────────────────────
@@ -330,15 +362,11 @@ if (command === 'import') {
   if (!existsSync(input)) fail(`File or folder not found: ${input}. Check the path`);
   const core = await loadCore();
   const parts = readImportParts(format, input);
-  let hint = 'add "tokens/*.json" to `source` in tokenbook.config.json, then tokenbook check';
   let plan;
   try {
     plan = core.planImport(format, parts);
   } catch (error) {
     fail(error.message.replace(/^\[tokenbook\] /, ''));
-  }
-  if (plan.themes.length > 0) {
-    hint += `\nThemes: "themes": { ${plan.themes.map((name) => `"${name}": ["tokens/themes/${name}.json"]`).join(', ')} }`;
   }
   const target = resolve(cwd, args.out ?? 'tokens');
   const { written, skipped } = await core
@@ -347,7 +375,18 @@ if (command === 'import') {
   for (const file of skipped) console.log(`[tokenbook] skipped ${shown(file)} (already exists)`);
   for (const file of written) console.log(`[tokenbook] created ${shown(file)}`);
   for (const warning of plan.warnings) console.log(`  ⚠ ${warning}`);
-  console.log(`\nNext: ${hint}`);
+  const folder = relative(configDir, target).split(sep).join('/');
+  const prefix = folder ? folder + '/' : '';
+  console.log(
+    `\nIn ${shown(configPath)}, include ${JSON.stringify(prefix + '*.json')} in "source".`
+  );
+  if (plan.themes.length) {
+    console.log('Add these entries to "themes" in the same file.');
+    console.log(
+      `{ ${plan.themes.map((name) => `${JSON.stringify(name)}: [${JSON.stringify(prefix + 'themes/' + name + '.json')}]`).join(', ')} }`
+    );
+  }
+  console.log('Run tokenbook check with this configuration.');
   process.exit(0);
 }
 
@@ -528,7 +567,11 @@ if (command === 'mcp') {
 
 if (command === 'start') {
   await recoverSite(outDir, { shown, allowReadOnly: true }).catch((error) => fail(error.message));
-  if (!existsSync(outDir)) fail(`No built site in ${outDir}. Run \`tokenbook build\` first`);
+  if (
+    !statSync(join(outDir, 'index.html'), { throwIfNoEntry: false })?.isFile() ||
+    !statSync(join(outDir, '_next'), { throwIfNoEntry: false })?.isDirectory()
+  )
+    fail(`No built site in ${outDir}. Run \`tokenbook build\` first`);
   const port = Number(args.port ?? process.env.PORT) || 3000;
   await serve({
     host: args.host ?? process.env.HOST ?? '0.0.0.0',
@@ -656,8 +699,8 @@ if (command === 'init') {
   if (answers.ai) {
     console.log(
       ru
-        ? 'ИИ: подключить помощника — запустите сервер на своём домене (tokenbook start), инструкция в разделе «Контекст для ИИ».'
-        : 'AI: connect an assistant — run the server on your domain (tokenbook start), see the AI context page for steps.'
+        ? 'Откройте «Контекст для ИИ», чтобы выбрать файл для помощника или подключить MCP.'
+        : 'Open AI context to choose a file for your assistant or connect MCP.'
     );
   }
   // После мастера предлагаем сразу открыть сайт: dev запускается этим же пакетом. В режиме интерфейса — без вопроса.
@@ -674,8 +717,8 @@ if (command === 'init') {
     } else {
       console.log(
         ru
-          ? '\nОткрываю сайт: настройка идёт там, по шагам.'
-          : '\nOpening the site: the setup goes on there, step by step.'
+          ? '\nОткройте адрес из терминала в браузере, чтобы настроить проект.'
+          : '\nOpen the URL printed in the terminal to set up your project.'
       );
     }
     if (open) {
@@ -898,7 +941,8 @@ import { tokenbook } from './tokenbook.mjs';
 export const generateMetadata = () => tokenbook.generateMetadata({ params: Promise.resolve({}) });
 
 export default function RootLayout({ children }) {
-  return <tokenbook.Layout key={RELOAD}>{children}</tokenbook.Layout>;
+  // Keep the layout mounted so a file change does not discard unsaved form input.
+  return <tokenbook.Layout revision={RELOAD}>{children}</tokenbook.Layout>;
 }
 `,
     'app/[[...slug]]/page.jsx': `import { tokenbook } from '../tokenbook.mjs';
@@ -1151,17 +1195,19 @@ if (command === 'build') {
     assertOutputSafe(JSON.parse(current));
     return current;
   };
-  try {
-    assertOutputSafe(config);
-  } catch (error) {
-    fail(error.message);
-  }
-  await recoverSite(outDir, { shown }).catch((error) => fail(error.message));
-  // Папка с чужими файлами (например, `--out src`): в ней нет прошлой сборки — не стираем.
-  if (!canPublishSite(outDir)) {
-    fail(
-      `${shown(outDir)} is not empty or is not a folder built by Tokenbook. Choose an empty folder.`
-    );
+  if (!args.check) {
+    try {
+      assertOutputSafe(config);
+    } catch (error) {
+      fail(error.message);
+    }
+    await recoverSite(outDir, { shown }).catch((error) => fail(error.message));
+    // Папка с чужими файлами (например, `--out src`): в ней нет прошлой сборки — не стираем.
+    if (!canPublishSite(outDir)) {
+      fail(
+        `${shown(outDir)} is not empty or is not a folder built by Tokenbook. Choose an empty folder.`
+      );
+    }
   }
   mkdirSync(workRoot, { recursive: true });
   const workDir = mkdtempSync(join(workRoot, 'run-'));
@@ -1169,6 +1215,10 @@ if (command === 'build') {
   writeApp(workDir, { isBuild: true, contextFiles: CONTEXT_FILES });
   const code = await runNext(workDir, ['build']);
   if (code !== 0) process.exit(code);
+  if (args.check) {
+    console.log('\n[tokenbook] Static site build passed');
+    await finish(0);
+  }
   mkdirSync(dirname(outDir), { recursive: true });
   await publishSite(outDir, {
     configPath,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, symlinkSync } from 'node:fs';
+import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { it } from 'node:test';
 import { chromium } from 'playwright';
@@ -15,19 +15,45 @@ it(
         source: ['tokens.json'],
         locale: 'en',
         locales: ['en'],
-        context: { dir: '.', sync: true },
+        context: { dir: '.' },
       },
       'tokens.json': { gap: { $type: 'number', $value: 4 } },
     });
     symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'junction');
     const origin = await startTokenbook(t, dir, 'dev');
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.TOKENBOOK_TEST_CHROMIUM,
+    });
     t.after(() => browser.close());
 
     const page = await browser.newPage();
-    await page.goto(`${origin}/settings/`);
+    const pageErrors: Error[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error));
+    await page.goto(`${origin}/settings/#bad%`);
+    await page.locator('dialog[aria-label="Search"]').first().waitFor({ state: 'attached' });
     const title = page.getByRole('textbox', { name: 'Title', exact: true });
     await title.fill('Saved title');
+    assert.equal(await page.getByLabel('Language name', { exact: true }).count(), 0);
+    const uploads = page.locator('input[type=file][accept*=".svg"]');
+    const logo = {
+      name: 'mark.svg',
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>'),
+    };
+    const pending = Promise.withResolvers<void>();
+    let started = 0;
+    await page.route('**/tokenbook-api/files**', async (route) => {
+      const request = route.request();
+      if (request.method() === 'POST' && request.postDataJSON().action === 'logo') {
+        if (++started === 2) pending.resolve();
+        await pending.promise;
+      }
+      await route.continue();
+    });
+    await Promise.all([uploads.nth(0).setInputFiles(logo), uploads.nth(1).setInputFiles(logo)]);
+    await page.getByText('tokenbook-logo.svg', { exact: true }).waitFor();
+    await page.getByText('tokenbook-logo-dark.svg', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     const warning = page
       .getByRole('status')
@@ -38,8 +64,43 @@ it(
       JSON.parse(readFileSync(join(dir, 'tokenbook.config.json'), 'utf8')).title,
       'Saved title'
     );
+    const savedBrand = JSON.parse(readFileSync(join(dir, 'tokenbook.config.json'), 'utf8')).brand;
+    assert.equal(savedBrand.logo, 'tokenbook-logo.svg');
+    assert.equal(savedBrand.logoDark, 'tokenbook-logo-dark.svg');
     await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
     await warning.waitFor({ state: 'hidden' });
+    assert.deepEqual(pageErrors, []);
+    await page.unroute('**/tokenbook-api/files**');
+    // Дождаться обработки якоря клиентом до ввода в управляемое поле.
+    await page.goto(`${origin}/ai/#mcp`);
+    await page.locator('[role="tabpanel"]#mcp').waitFor();
+    await page.getByRole('tab').first().click();
+    const folder = page.getByRole('textbox', { name: 'Folder for the copies' });
+    await folder.fill('unsaved');
+    const config = join(dir, 'tokenbook.config.json');
+    writeFileSync(
+      config,
+      JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), title: 'External change' })
+    );
+    await page
+      .getByText('External change', { exact: true })
+      .first()
+      .waitFor({ state: 'attached', timeout: 8000 });
+    assert.equal(await folder.inputValue(), 'unsaved');
+    await folder.fill('copies');
+    await page.getByRole('button', { name: 'Update copies', exact: true }).click();
+    const result = page.getByRole('status').filter({ hasText: 'copies/tokens.json' });
+    await result.waitFor();
+    const before = readFileSync(config, 'utf8');
+    await folder.fill('tokens.json');
+    await page.getByRole('button', { name: 'Update copies', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'ENOTDIR' }).waitFor();
+    assert.equal(readFileSync(config, 'utf8'), before);
+    await folder.fill('../outside');
+    await result.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Update copies', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'inside the config folder' }).waitFor();
+    assert.equal(await result.count(), 0);
   }
 );
 
@@ -64,7 +125,10 @@ it('uses search and token cards in the published site', { timeout: 90_000 }, asy
   const build = cli('build', '--config', join(dir, 'tokenbook.config.json'), '--no-mcp');
   assert.equal(build.status, 0, build.stderr || build.stdout);
   const origin = await startTokenbook(t, dir, 'start', '--host', '127.0.0.1', '--no-mcp');
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.TOKENBOOK_TEST_CHROMIUM,
+  });
   t.after(() => browser.close());
 
   await t.test('focuses search and opens the result selected with the keyboard', async () => {
@@ -225,3 +289,102 @@ it('uses search and token cards in the published site', { timeout: 90_000 }, asy
     }
   );
 });
+
+it(
+  'refreshes CSS previews when paths and selected formats change',
+  { timeout: 90000 },
+  async (t) => {
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        source: ['tokens.json'],
+        locale: 'en',
+        locales: ['en'],
+        generate: [
+          { format: 'css', path: 'styles/' },
+          { format: 'css', path: 'other.css' },
+          { format: 'scss' },
+        ],
+      },
+      'tokens.json': { gap: { $type: 'number', $value: 4 } },
+    });
+    symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'junction');
+    const origin = await startTokenbook(t, dir, 'dev');
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.TOKENBOOK_TEST_CHROMIUM,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
+    await page.goto(`${origin}/css/`);
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await save.waitFor();
+    const labels = await page.getByRole('tab').allTextContents();
+    const inputs = page.getByRole('textbox', { name: 'Save to' });
+    await save.click();
+    const result = page.getByText(/CSS variables: (updated|unchanged|same)/i).first();
+    await result.waitFor({ timeout: 8000 });
+    const config = join(dir, 'tokenbook.config.json');
+    const before = readFileSync(config, 'utf8');
+    await inputs.first().fill('tokens.json');
+    const stale = await result.isVisible();
+    await save.click();
+    await page.getByRole('alert').filter({ hasText: 'project input' }).waitFor();
+    assert.equal(readFileSync(config, 'utf8'), before);
+    await inputs.first().fill('');
+    await inputs.nth(1).fill('');
+    await page.getByRole('tab', { name: '_tokens.scss' }).click();
+    await page.getByText('SCSS variables', { exact: true }).click();
+    const actions: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().includes('tokenbook-api/files'))
+        actions.push(req.postDataJSON().action);
+    });
+    await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().includes('tokenbook-api/files') && r.request().method() === 'POST'
+      ),
+      save.click(),
+    ]);
+    await page
+      .getByRole('tab', { name: '_tokens.scss' })
+      .waitFor({ state: 'hidden', timeout: 5000 })
+      .catch(() => {});
+    assert.deepEqual(
+      {
+        labels,
+        stale,
+        actions,
+        errors: errors.map((e) => e.message),
+        tabs: await page.getByRole('tab').count(),
+      },
+      {
+        labels: ['tokens.css', 'other.css', '_tokens.scss'],
+        stale: false,
+        actions: ['settings-patch'],
+        errors: [],
+        tabs: 0,
+      }
+    );
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(dir, 'tokenbook.config.json'), 'utf8')).generate,
+      undefined
+    );
+
+    // Снятие последнего флажка возвращает CSS по умолчанию. Сохраняем ещё раз без перезагрузки.
+    assert.equal(await inputs.count(), 1);
+    await page.getByText('CSS variables', { exact: true }).click();
+    assert.equal(await inputs.count(), 0);
+    await save.click();
+    await inputs.first().waitFor({ timeout: 5000 });
+    assert.equal(await inputs.first().inputValue(), '');
+    await inputs.first().fill('reset.css');
+    await save.click();
+    await result.waitFor({ timeout: 8000 });
+    assert.match(readFileSync(join(dir, 'reset.css'), 'utf8'), /--gap:\s*4/);
+    assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).generate, [
+      { format: 'css', path: 'reset.css' },
+    ]);
+  }
+);

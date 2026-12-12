@@ -26,14 +26,12 @@ export const Ring = ({
   tone,
   label,
   size = SIZE,
-  showValue = true,
 }: {
   part: number;
   total: number;
   tone?: Stat['tone'];
   label: string;
   size?: number;
-  showValue?: boolean;
 }) => {
   const ratio = total > 0 ? Math.min(Math.max(part / total, 0), 1) : 0;
   const radius = (SIZE - STROKE) / 2;
@@ -78,40 +76,48 @@ export const Ring = ({
           />
         )}
       </svg>
-      {showValue && (
-        <span className='tb:text-tm16 tb:absolute tb:tabular-nums tb:tracking-[-0.02em]'>
-          {part}
-        </span>
-      )}
+      <span
+        aria-hidden
+        className='tb:text-tm16 tb:absolute tb:tabular-nums tb:tracking-[-0.02em]'
+      >
+        {part}
+      </span>
     </span>
   );
 };
 
 /**
  * Сводка страницы: карточка на показатель — кольцо с числом и подпись «из N». Один вид для правил, аудита и обзора.
- * Карточка не уже трети строки: три — в ряд, четыре — по две, пять и больше — по три с переносом.
+ * По умолчанию три карточки или пять и больше выстраиваются в три колонки на широком экране.
  */
 const StatCards = ({
   items,
   of,
   className,
+  twoColumns = false,
 }: {
   items: Stat[];
   /** Подпись «из N» на языке сайта. */
   of: (total: number) => string;
   className?: string;
+  twoColumns?: boolean;
 }) => (
   <dl
     className={clsx(
-      'tb:grid tb:grid-cols-1 tb:gap-12 tb:sm-min:grid-cols-2',
-      (items.length === 3 || items.length >= 5) && 'tb:lg-min:grid-cols-3',
+      'tb:grid tb:gap-12',
+      twoColumns ? 'tb:grid-cols-2' : 'tb:grid-cols-1 tb:sm-min:grid-cols-2',
+      !twoColumns && (items.length === 3 || items.length >= 5) && 'tb:lg-min:grid-cols-3',
       className
     )}
   >
     {items.map(({ label, part, total, tone }) => (
       <div
         key={label}
-        className='tb:border-secondary-200 tb:flex tb:items-center tb:gap-x-16 tb:rounded-12 tb:border tb:p-16'
+        className={clsx(
+          'tb:border-secondary-200 tb:flex tb:items-center tb:gap-x-16 tb:rounded-12 tb:border tb:p-16',
+          twoColumns &&
+            'tb:wrap-anywhere tb:max-sm-min:flex-col tb:max-sm-min:items-start tb:max-sm-min:gap-y-8'
+        )}
       >
         <Ring
           part={part}

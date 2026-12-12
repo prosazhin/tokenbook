@@ -24,6 +24,7 @@ import { OVERVIEW_RULE, ruleFiles } from './rules.ts';
 import { jsonPointer } from './normalize.ts';
 import { readProjectSnapshot } from './project-lock.ts';
 import { checkLocaleCode, knownLocales, localeTemplate, readTranslation } from './translations.ts';
+import { fieldVar } from './usage.ts';
 import type { ResolvedConfig } from './types.ts';
 
 export type CheckLevel = 'error' | 'warning';
@@ -133,13 +134,19 @@ const show = (value: unknown) => JSON.stringify(value);
 type Validator = (value: unknown, at: string, problems: Problems) => void;
 
 const unitValue =
-  (units: string[]): Validator =>
+  (units: string[], nonnegative = false): Validator =>
   (value, at, problems) => {
-    if (!isObject(value) || !isNumber(value.value) || !units.includes(String(value.unit))) {
+    if (
+      !isObject(value) ||
+      !isNumber(value.value) ||
+      typeof value.unit !== 'string' ||
+      !units.includes(value.unit)
+    ) {
       problems.errors.push(
         `${at}expected { value: number, unit: ${units.join(' | ')} }, got ${show(value)}`
       );
-    }
+    } else if (nonnegative && value.value < 0)
+      problems.errors.push(`${at}expected a non-negative value, got ${show(value)}`);
   };
 
 const composite =
@@ -174,7 +181,7 @@ const VALIDATORS: Record<string, Validator> = {
       problems.errors.push(`${at}expected { colorSpace, components }, got ${show(value)}`);
       return;
     }
-    if (!COLOR_SPACES.has(String(value.colorSpace))) {
+    if (typeof value.colorSpace !== 'string' || !COLOR_SPACES.has(value.colorSpace)) {
       problems.errors.push(`${at}unknown colorSpace ${show(value.colorSpace)}`);
     }
     const components = value.components;
@@ -188,7 +195,7 @@ const VALIDATORS: Record<string, Validator> = {
     if ('alpha' in value && (!isNumber(value.alpha) || value.alpha < 0 || value.alpha > 1)) {
       problems.errors.push(`${at}alpha must be a number from 0 to 1, got ${show(value.alpha)}`);
     }
-    if ('hex' in value && !/^#[0-9a-f]{6}$/i.test(String(value.hex))) {
+    if ('hex' in value && (typeof value.hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.hex))) {
       problems.errors.push(`${at}hex must be #rrggbb, got ${show(value.hex)}`);
     }
   },
@@ -199,13 +206,17 @@ const VALIDATORS: Record<string, Validator> = {
   },
   fontFamily: (value, at, problems) => {
     const ok =
-      (typeof value === 'string' && value.length > 0) ||
-      (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string'));
+      (typeof value === 'string' && value.trim().length > 0) ||
+      (Array.isArray(value) &&
+        value.length > 0 &&
+        value.every((item) => typeof item === 'string' && item.trim().length > 0));
     if (!ok)
       problems.errors.push(`${at}expected a string or an array of strings, got ${show(value)}`);
   },
   fontWeight: (value, at, problems) => {
-    const ok = isNumber(value) ? value >= 1 && value <= 1000 : FONT_WEIGHTS.has(String(value));
+    const ok = isNumber(value)
+      ? value >= 1 && value <= 1000
+      : typeof value === 'string' && FONT_WEIGHTS.has(value);
     if (!ok) {
       problems.errors.push(`${at}expected a number 1–1000 or a weight name, got ${show(value)}`);
     }
@@ -228,10 +239,13 @@ const VALIDATORS: Record<string, Validator> = {
     composite({
       dashArray: () => (items, path, list) => {
         if (!Array.isArray(items)) list.errors.push(`${path}expected an array, got ${show(items)}`);
-        else items.forEach((item, i) => check(VALIDATORS.dimension, item, `${path}[${i}] `, list));
+        else
+          items.forEach((item, i) =>
+            check(unitValue(['px', 'rem'], true), item, `${path}[${i}] `, list)
+          );
       },
       lineCap: () => (cap, path, list) => {
-        if (!['round', 'butt', 'square'].includes(String(cap))) {
+        if (typeof cap !== 'string' || !['round', 'butt', 'square'].includes(cap)) {
           list.errors.push(`${path}expected round | butt | square, got ${show(cap)}`);
         }
       },
@@ -239,11 +253,11 @@ const VALIDATORS: Record<string, Validator> = {
   },
   border: composite({
     color: () => VALIDATORS.color,
-    width: () => VALIDATORS.dimension,
+    width: () => unitValue(['px', 'rem'], true),
     style: () => VALIDATORS.strokeStyle,
   }),
   transition: composite({
-    duration: () => VALIDATORS.duration,
+    duration: () => unitValue(['ms', 's'], true),
     delay: () => VALIDATORS.duration,
     timingFunction: () => VALIDATORS.cubicBezier,
   }),
@@ -253,7 +267,7 @@ const VALIDATORS: Record<string, Validator> = {
         color: () => VALIDATORS.color,
         offsetX: () => VALIDATORS.dimension,
         offsetY: () => VALIDATORS.dimension,
-        blur: () => VALIDATORS.dimension,
+        blur: () => unitValue(['px', 'rem'], true),
         spread: () => VALIDATORS.dimension,
       },
       {
@@ -262,15 +276,17 @@ const VALIDATORS: Record<string, Validator> = {
         },
       }
     );
-    if (Array.isArray(value))
+    if (Array.isArray(value)) {
+      if (!value.length) problems.errors.push(`${at}expected at least one shadow layer`);
       value.forEach((item, i) => check(layer, item, `${at}[${i}] `, problems));
-    else layer(value, at, problems);
+    } else layer(value, at, problems);
   },
   gradient: (value, at, problems) => {
     if (!Array.isArray(value)) {
       problems.errors.push(`${at}expected an array of stops, got ${show(value)}`);
       return;
     }
+    if (!value.length) problems.errors.push(`${at}expected at least one gradient stop`);
     const stop = composite({
       color: () => VALIDATORS.color,
       position: () => (position, path, list) => {
@@ -283,17 +299,21 @@ const VALIDATORS: Record<string, Validator> = {
   },
   typography: composite({
     fontFamily: () => VALIDATORS.fontFamily,
-    fontSize: () => VALIDATORS.dimension,
+    fontSize: () => unitValue(['px', 'rem'], true),
     fontWeight: () => VALIDATORS.fontWeight,
     letterSpacing: () => VALIDATORS.dimension,
-    lineHeight: () => VALIDATORS.number,
+    lineHeight: () => (value, at, problems) => {
+      VALIDATORS.number(value, at, problems);
+      if (isNumber(value) && value < 0)
+        problems.errors.push(`${at}expected a non-negative line height`);
+    },
   }),
 };
 
 /** Ошибки и предупреждения формы `$value` для известного типа. */
 export function validateValue(type: string, value: unknown, missing?: Map<string, string>) {
   const problems: Problems = { errors: [], warnings: [], missing };
-  const validator = VALIDATORS[type];
+  const validator = Object.hasOwn(VALIDATORS, type) && VALIDATORS[type];
   if (validator) check(validator, value, '', problems);
   return { errors: problems.errors, warnings: problems.warnings };
 }
@@ -323,10 +343,9 @@ function walkFile(
     report({
       level: 'error',
       code: 'unknown-type',
-      message:
-        tree.$type in LEGACY_TYPES
-          ? `Unknown $type ${show(tree.$type)}: in DTCG it is "${LEGACY_TYPES[tree.$type]}"`
-          : `Unknown $type ${show(tree.$type)}`,
+      message: Object.hasOwn(LEGACY_TYPES, tree.$type)
+        ? `Unknown $type ${show(tree.$type)}: in DTCG it is "${LEGACY_TYPES[tree.$type]}"`
+        : `Unknown $type ${show(tree.$type)}`,
       token: id || undefined,
       file,
     });
@@ -538,6 +557,7 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
   }
 
   const ids = new Set<string>();
+  const vars = new Map<string, Set<string>>();
   for (const { mode, tokens, themeDefs, resolveToken: resolve } of modes) {
     for (const raw of tokens.values()) {
       ids.add(raw.id);
@@ -584,6 +604,28 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
             `circular|${[...new Set(cycle)].sort().join('|')}`
           );
         }
+      }
+
+      const cssVar = `--${raw.path.join('-')}`;
+      const fields =
+        resolved?.type === 'typography' && isObject(resolved.value)
+          ? Object.keys(resolved.value)
+          : [];
+      const names = fields.length ? fields.map((field) => fieldVar({ cssVar }, field)) : [cssVar];
+      if (new Set(names).size !== names.length) {
+        const duplicate = names.find((name, i) => names.indexOf(name) !== i);
+        add({
+          level: 'error',
+          code: 'duplicate-css-var',
+          message: `Fields of ${raw.id} share the CSS variable ${duplicate}`,
+          token: raw.id,
+          file,
+          modes: modeList(mode),
+        });
+      }
+      for (const name of names) {
+        if (!vars.has(name)) vars.set(name, new Set());
+        vars.get(name)!.add(raw.id);
       }
 
       // Ссылка на устаревший токен из неустаревшего.
@@ -817,7 +859,8 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
       typeof version?.name === 'string' &&
       version.name.trim() !== '' &&
       typeof version.url === 'string' &&
-      /^(https?:\/\/|\/(?!\/))\S*$/.test(version.url);
+      /^(https?:\/\/[^/?#\s\\]+|\/(?![\/\\]))\S*$/i.test(version.url) &&
+      URL.canParse(version.url, 'https://localhost');
     const problem = !valid
       ? `versions[${index}] needs a "name" and a "url": an http(s) address or a path starting with "/"`
       : versionUrls.has(version.url)
@@ -829,7 +872,7 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
 
   // Свои страницы: адрес из имени файла не должен совпадать со служебной страницей, разделом или другой страницей.
   const pageFileList = await pageFiles(config);
-  if (config.pages && pageFileList.length === 0) {
+  if (config.pages?.length && pageFileList.length === 0) {
     add({
       level: 'warning',
       code: 'no-pages',
@@ -910,12 +953,8 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
   }
 
   // Разные id с одной CSS-переменной: `a.b-c` и `a-b.c` → `--a-b-c`.
-  const vars = new Map<string, string[]>();
-  for (const id of ids) {
-    const name = `--${id.split('.').join('-')}`;
-    vars.set(name, [...(vars.get(name) ?? []), id]);
-  }
-  for (const [name, list] of vars) {
+  for (const [name, owners] of vars) {
+    const list = [...owners];
     if (list.length < 2) continue;
     add({
       level: 'error',

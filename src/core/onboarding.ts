@@ -4,7 +4,7 @@
 
 import { lstat, readFile, readdir, rmdir, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
-import { glob } from 'tinyglobby';
+import { glob, convertPathToPattern } from 'tinyglobby';
 import { initFiles } from './init.ts';
 import { formatJson } from './json-edit.ts';
 import type { Json } from './json.ts';
@@ -372,10 +372,15 @@ const sizes = (text: string) =>
  * Это не нейросеть: подсчёт по CSS и стилям в коде. Из частых значений получается первая версия токенов.
  */
 export async function extractFromCode(rootDir: string, paths: string[]): Promise<ExtractedTokens> {
-  const patterns = paths.map((path) => {
-    const clean = insideRoot(rootDir, path).replace(/\/+$/, '');
-    return extname(clean) ? clean : `${clean}/**/*.{${CODE_EXTENSIONS}}`;
-  });
+  const patterns = await Promise.all(
+    paths.map(async (path) => {
+      const clean = insideRoot(rootDir, path).replace(/\/+$/, '');
+      const info = await stat(resolve(rootDir, clean)).catch(() => null);
+      if (!info) return extname(clean) ? clean : `${clean}/**/*.{${CODE_EXTENSIONS}}`;
+      const literal = convertPathToPattern(clean);
+      return info.isDirectory() ? `${literal}/**/*.{${CODE_EXTENSIONS}}` : literal;
+    })
+  );
   const files = await glob(patterns, {
     cwd: rootDir,
     ignore: IGNORE.filter((item) => !item.endsWith('.json')).concat('**/*.min.*'),
@@ -386,28 +391,40 @@ export async function extractFromCode(rootDir: string, paths: string[]): Promise
   const fontSize = new Map<number, number>();
   const bump = <T>(map: Map<T, number>, key: T) => map.set(key, (map.get(key) ?? 0) + 1);
 
+  let read = 0;
   for (const file of files.slice(0, 2000)) {
     let text: string;
     try {
       text = await readFile(join(rootDir, file), 'utf8');
+      read++;
     } catch {
       continue;
     }
-    for (const match of text.matchAll(/(?<![\w&/])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3})\b/gi)) {
+    for (const match of text.matchAll(
+      /(?<![\w&/])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b/gi
+    )) {
       // Якорь ссылки (`href="#add"`) — не цвет.
       if (NOT_A_COLOR.test(text.slice(Math.max(0, match.index - 40), match.index))) continue;
       const color = colorFromHex(match[0]);
-      if (color) bump(colors, String(color.hex));
+      if (color) {
+        const alpha =
+          typeof color.alpha === 'number'
+            ? Math.round(color.alpha * 255)
+                .toString(16)
+                .padStart(2, '0')
+            : '';
+        bump(colors, String(color.hex) + alpha);
+      }
     }
     for (const [, value] of text.matchAll(
-      /\b(?:padding|margin|gap|row-gap|column-gap)[\w-]*\s*:\s*([^;{}\n]+)/g
+      /\b(?:padding|margin|gap|row-gap|column-gap)[\w-]*\s*:\s*([^;{},\n]+)/g
     )) {
       for (const size of sizes(value)) if (size > 0 && size <= 128) bump(space, size);
     }
-    for (const [, value] of text.matchAll(/\bborder[\w-]*radius\s*:\s*([^;{}\n]+)/g)) {
+    for (const [, value] of text.matchAll(/\bborder[\w-]*radius\s*:\s*([^;{},\n]+)/gi)) {
       for (const size of sizes(value)) if (size > 0 && size < 100) bump(radius, size);
     }
-    for (const [, value] of text.matchAll(/\bfont-size\s*:\s*([^;{}\n]+)/g)) {
+    for (const [, value] of text.matchAll(/\bfont-?size\s*:\s*([^;{},\n]+)/gi)) {
       for (const size of sizes(value)) if (size >= 8 && size <= 96) bump(fontSize, size);
     }
   }
@@ -417,7 +434,7 @@ export async function extractFromCode(rootDir: string, paths: string[]): Promise
     return repeated.length > 0 ? repeated : top(map, Math.min(limit, 6), 1);
   };
   return {
-    files: files.length,
+    files: read,
     colors: pick(colors, 24),
     space: pick(space, 10).sort((a, b) => a.value - b.value),
     radius: pick(radius, 6).sort((a, b) => a.value - b.value),

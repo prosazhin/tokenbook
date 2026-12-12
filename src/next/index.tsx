@@ -182,7 +182,7 @@ export function createTokenbook(options: CreateTokenbookOptions) {
       (model.publish.audit || edit) &&
       (AUDIT_CHECKS as readonly string[]).includes(slug[1])
     ) {
-      return { auditMove: slug[1] === 'apca' ? 'text' : slug[1] };
+      return { auditMove: slug[1] };
     }
     if (slug.length > 1) notFound();
     const page = model.pages.find((item) => item.id === slug[0]);

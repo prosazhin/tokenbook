@@ -23,7 +23,7 @@ type Node =
   | { name: string; kind: 'plural' | 'select'; options: Record<string, Node[]> };
 
 /** Разбор шаблона; ошибка — исключение с местом. */
-function parse(text: string): Node[] {
+function parse(text: string, params?: string[]): Node[] {
   let at = 0;
   const nodes = (stop: boolean): Node[] => {
     const out: Node[] = [];
@@ -46,17 +46,21 @@ function parse(text: string): Node[] {
       if (!head) throw new Error(`bad placeholder at ${at}`);
       at += head[0].length;
       const [, name, kind] = head;
+      if (params && !params.includes(name)) throw new Error(`Unknown placeholder: ${name}`);
       if (!kind) {
         if (text[at] !== '}') throw new Error(`missing } at ${at}`);
         at += 1;
         out.push({ name });
         continue;
       }
-      const options: Record<string, Node[]> = {};
+      const options: Record<string, Node[]> = Object.create(null);
       for (;;) {
         const option = /^\s*(=\d+|[\w-]+)\s*\{/.exec(text.slice(at));
         if (!option) break;
         at += option[0].length;
+        if (Object.hasOwn(options, option[1])) throw new Error(`Duplicate option: ${option[1]}`);
+        if (kind === 'plural' && !/^(?:=\d+|zero|one|two|few|many|other)$/.test(option[1]))
+          throw new Error(`Unknown plural option: ${option[1]}`);
         options[option[1]] = nodes(true);
         if (text[at] !== '}') throw new Error(`missing } at ${at}`);
         at += 1;
@@ -130,13 +134,16 @@ export function message<A extends unknown[]>(
   template: string,
   locale = 'en'
 ): Message<A> {
-  const nodes = parse(template);
   const specs = params.map((param) => {
     const [, name, digits, flag] = /^([\w$]+)(?::(\d+))?(\?)?$/.exec(param) ?? [, param];
     return { name: name!, digits: digits === undefined ? undefined : Number(digits), flag: !!flag };
   });
+  const nodes = parse(
+    template,
+    specs.map((spec) => spec.name)
+  );
   const fn = ((...args: unknown[]) => {
-    const values: Record<string, unknown> = {};
+    const values: Record<string, unknown> = Object.create(null);
     specs.forEach((spec, index) => {
       const value = args[index];
       values[spec.name] = spec.flag
@@ -207,7 +214,7 @@ export type Namespace = (typeof NAMESPACES)[number];
 export type TranslationStrings = Readonly<Record<string, string>>;
 export type MessageLocale = string | { locale: string; strings?: TranslationStrings };
 
-const cache = new WeakMap<TranslationStrings, Map<string, unknown>>();
+const cache = new WeakMap<TranslationStrings, WeakMap<object, Map<string, unknown>>>();
 
 /** Переводы языка для браузера: только пространства имён, которые нужны клиентским компонентам. */
 export function translationsFor(flat: TranslationStrings | undefined, namespaces: Namespace[]) {
@@ -249,7 +256,8 @@ const apply = (
 ): unknown => {
   if (typeof value === 'string') return flat[prefix]?.trim() ? flat[prefix] : value;
   if (isMessage(value)) {
-    const text = flat[prefix]?.trim() ? flat[prefix] : value.template!;
+    const text = flat[prefix];
+    if (!text?.trim()) return value;
     // Сломанный шаблон перевода — английский текст, а не ошибка на странице. Формы числа — по языку перевода.
     try {
       return message(value.params ?? [], text, locale);
@@ -282,10 +290,15 @@ export function pickMessages<T>(
   const { locale, strings } = typeof language === 'string' ? { locale: language } : language;
   if (Object.hasOwn(dictionary, locale)) return dictionary[locale];
   if (!strings) return dictionary.en;
-  let messages = cache.get(strings);
+  let dictionaries = cache.get(strings);
+  if (!dictionaries) {
+    dictionaries = new WeakMap();
+    cache.set(strings, dictionaries);
+  }
+  let messages = dictionaries.get(dictionary);
   if (!messages) {
     messages = new Map();
-    cache.set(strings, messages);
+    dictionaries.set(dictionary, messages);
   }
   const key = `${namespace}:${locale}`;
   let found = messages.get(key) as T | undefined;
@@ -310,9 +323,10 @@ export function cleanTranslations(raw: unknown, template: Record<string, string>
   }
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw)) {
-    if (typeof value !== 'string' || !value.trim() || !(key in template)) continue;
+    if (typeof value !== 'string' || !value.trim() || !Object.hasOwn(template, key)) continue;
     // Шаблон с подстановками, который не разобрать, не берём: останется английский.
-    if (value.includes('{') && !templateError(template[key]) && templateError(value)) continue;
+    if (template[key].includes('{') && !templateError(template[key]) && templateError(value))
+      continue;
     out[key] = value;
   }
   return out;

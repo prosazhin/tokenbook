@@ -56,8 +56,7 @@ const SectionChecks = ({
                 total={total}
                 tone={TONE[level]}
                 label={`${part} ${statOf(total)}`}
-                size={40}
-                showValue={false}
+                size={part >= 1000 ? 72 : 48}
               />
               <span className='tb:flex tb:min-w-0 tb:flex-col tb:gap-y-2'>
                 <span className='tb:text-tm14 tb:text-text-primary'>{a.checks[check].title}</span>
@@ -67,9 +66,7 @@ const SectionChecks = ({
                     level === 'warning' ? 'tb:text-danger-300' : 'tb:text-text-secondary'
                   )}
                 >
-                  {flagged > 0
-                    ? `${a.levels[level]} · ${flagged} ${statOf(total)}`
-                    : a.findings.clean}
+                  {a.levels[level]}
                 </span>
               </span>
             </>

@@ -22,11 +22,18 @@ interface PageTabsProps {
 const PageTabs = ({ tabs, label }: PageTabsProps) => {
   const [index, setIndex] = useState(0);
 
+  // Поля формы меняются при вводе. Повторный переход к якорю нужен только при смене вкладок.
+  const hashes = tabs.map((tab) => tab.hash).join('|');
   useEffect(() => {
     const open = () => {
-      const id = decodeURIComponent(window.location.hash.slice(1));
-      if (!id) return;
-      const byHash = tabs.findIndex((tab) => tab.hash === id);
+      let id = window.location.hash.slice(1);
+      try {
+        id = decodeURIComponent(id);
+      } catch {
+        // Якорь с одиночным % можно найти по исходному тексту.
+      }
+      if (!id) return setIndex(0);
+      const byHash = hashes.split('|').indexOf(id);
       const panel = document.getElementById(id)?.closest<HTMLElement>('[data-page-tab]');
       const target = byHash >= 0 ? byHash : panel ? Number(panel.dataset.pageTab) : -1;
       if (target < 0) return;
@@ -37,7 +44,7 @@ const PageTabs = ({ tabs, label }: PageTabsProps) => {
     open();
     window.addEventListener('hashchange', open);
     return () => window.removeEventListener('hashchange', open);
-  }, [tabs]);
+  }, [hashes]);
 
   const select = (next: number) => {
     setIndex(next);

@@ -2,53 +2,57 @@
 
 import { ArrowDownTrayIcon } from '@heroicons/react/16/solid';
 import { Badge, Button, Input } from '@prosazhin/pbcomponents';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { ContextWrite } from '../core/project-assets.ts';
 import { getEditMessages } from '../i18n-edit.ts';
 import { editRequest } from './edit-request.ts';
 import { useEdit } from './EditContext.tsx';
-import { Label, ToggleList, ToggleRow } from './form-parts.tsx';
-import { useSettingsPatch } from './use-settings-patch.ts';
+import { Label } from './form-parts.tsx';
 
 interface ContextRegenProps {
   /** Папка копий из настроек (`context.dir`); пусто — папка `output`. */
   dir: string;
   /** Папка `output`, в которую пишется копия, пока `dir` не задана. */
   fallbackDir: string;
-  /** Копии обновляются сами после каждой правки. */
-  sync: boolean;
 }
 
 /**
  * Режим правки: копии файлов контекста на диске. Сайт отдаёт файлы свежими сам — копия нужна для репозитория,
- * чтобы агент в редакторе читал токены. Папку и автообновление можно задать здесь, не уходя в настройки.
+ * чтобы агент в редакторе читал токены. Папку можно задать здесь, не уходя в настройки.
  */
-const ContextRegen = ({ dir, fallbackDir, sync }: ContextRegenProps) => {
+const ContextRegen = ({ dir, fallbackDir }: ContextRegenProps) => {
   const edit = useEdit();
-  const settings = useSettingsPatch();
+  const router = useRouter();
+  const [saved, setSaved] = useState(dir);
   const [folder, setFolder] = useState(dir);
-  const [auto, setAuto] = useState(sync);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ContextWrite | null>(null);
   const [error, setError] = useState<string | null>(null);
   if (!edit) return null;
   const t = getEditMessages(edit).edit;
-  const dirty = folder.trim() !== dir || auto !== sync;
+  const dirty = folder.trim() !== saved;
 
   const run = async () => {
     setBusy(true);
+    setResult(null);
     setError(null);
     try {
-      if (dirty && !(await settings.save({ contextDir: folder.trim(), contextSync: auto }))) return;
-      setResult(await editRequest<ContextWrite>(edit.endpoint, { action: 'context' }));
+      setResult(
+        await editRequest<ContextWrite>(edit.endpoint, {
+          action: 'context',
+          dir: dirty ? folder.trim() : undefined,
+          expectedDir: saved,
+        })
+      );
+      setSaved(folder.trim());
+      if (dirty) router.refresh();
     } catch (caught) {
       setError((caught as Error).message);
     } finally {
       setBusy(false);
     }
   };
-
-  const shownError = error ?? settings.error;
 
   return (
     <section className='tb:border-secondary-200 tb:flex tb:flex-col tb:gap-y-16 tb:rounded-16 tb:border tb:p-16'>
@@ -63,7 +67,12 @@ const ContextRegen = ({ dir, fallbackDir, sync }: ContextRegenProps) => {
               <Input.Control
                 value={folder}
                 placeholder={fallbackDir}
-                onChange={setFolder}
+                disabled={busy}
+                onChange={(value) => {
+                  setFolder(value);
+                  setResult(null);
+                  setError(null);
+                }}
               />
             </Input>
           </Label>
@@ -72,27 +81,19 @@ const ContextRegen = ({ dir, fallbackDir, sync }: ContextRegenProps) => {
           size='s'
           color='primary'
           leftIcon={ArrowDownTrayIcon}
-          loading={busy || settings.busy}
+          loading={busy}
           onClick={() => void run()}
           className='tb:w-auto!'
         >
           {t.regen}
         </Button>
       </div>
-      <ToggleList>
-        <ToggleRow
-          title={t.regenSync}
-          description={t.regenSyncHint}
-          checked={auto}
-          onChange={setAuto}
-        />
-      </ToggleList>
-      {shownError && (
+      {error && (
         <span
           role='alert'
           className='tb:text-t14 tb:text-danger-300'
         >
-          {shownError}
+          {error}
         </span>
       )}
       {result && (

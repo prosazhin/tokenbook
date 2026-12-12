@@ -112,7 +112,6 @@ const AgentsPage = async ({
         <ContextRegen
           dir={model.context.dir}
           fallbackDir={outputDir}
-          sync={model.context.sync}
         />
       )}
 

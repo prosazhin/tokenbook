@@ -1103,7 +1103,7 @@ export const auditCheckIds = (model: TokenbookModel): AuditCheckId[] => {
   const ids = AUDIT_CHECKS.filter((id) =>
     id === 'usage'
       ? model.audit.usage && (model.usageScan || model.preview)
-      : id !== 'apca' && audit[id] !== null
+      : (id !== 'apca' || !audit.text) && audit[id] !== null
   );
   checkIds.set(model, ids);
   return ids;

@@ -273,25 +273,7 @@ interface OverviewProps {
 const cardClass =
   'tb:border-secondary-200 tb:hover:border-primary-300 tb:flex tb:h-full tb:rounded-16 tb:border tb:transition-colors tb:duration-150';
 
-/**
- * Сетка на 6 колонок: полный ряд — по 3 карточки, неполный хвост делится поровну (2 по половине,
- * 1 — на весь ряд, а при остатке 1 последние 4 идут по 2 в ряд), поэтому дыр справа не остаётся.
- * На средней ширине — по 2, нечётная последняя карточка занимает весь ряд.
- */
-const cardSpan = (index: number, total: number) => {
-  const left = total - index;
-  const rest = total % 3;
-  const sm = total % 2 === 1 && left === 1 ? 'tb:sm-min:col-span-6' : 'tb:sm-min:col-span-3';
-  const lg =
-    total === 1
-      ? 'tb:lg-min:col-span-6'
-      : (rest === 2 && left <= 2) || (rest === 1 && left <= 4)
-        ? 'tb:lg-min:col-span-3'
-        : 'tb:lg-min:col-span-2';
-  return `${sm} ${lg}`;
-};
-
-const gridClass = 'tb:sm-min:grid-cols-6 tb:grid tb:grid-cols-1 tb:gap-12';
+const gridClass = 'tb:grid tb:grid-cols-2 tb:gap-12';
 
 const BlockTitle = ({ children }: { children: string }) => (
   <h2 className='tb:text-h24 tb:text-text-primary tb:mb-16'>{children}</h2>
@@ -404,11 +386,8 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
           </Badge>
         </h2>
         <ul className={gridClass}>
-          {model.sections.map((section, index) => (
-            <li
-              key={section.id}
-              className={cardSpan(index, model.sections.length)}
-            >
+          {model.sections.map((section) => (
+            <li key={section.id}>
               <Link
                 href={sectionHref(route, section.id)}
                 className={`${cardClass} tb:flex-col tb:gap-y-12 tb:p-8`}
@@ -419,7 +398,7 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
                     model={model}
                   />
                 </span>
-                <span className='tb:flex tb:items-baseline tb:justify-between tb:gap-x-8 tb:px-8 tb:pb-8'>
+                <span className='tb:sm-min:flex-row tb:sm-min:items-baseline tb:flex tb:flex-col tb:justify-between tb:gap-x-8 tb:px-8 tb:pb-8'>
                   <span className='tb:text-tm16 tb:text-text-primary'>{section.title}</span>
                   <span className='tb:text-t12 tb:text-text-primary tb:shrink-0'>
                     {t.tokensCount(section.count)}
@@ -435,6 +414,7 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
         <section>
           <BlockTitle>{t.themes}</BlockTitle>
           <StatCards
+            twoColumns
             of={t.statOf}
             items={themeStats.map(({ mode, count, changed }) =>
               mode === baseMode
@@ -459,8 +439,24 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
         <section>
           <BlockTitle>{getAuditMessages(model).title}</BlockTitle>
           <StatCards
+            twoColumns
             of={t.statOf}
             items={[
+              ...(score
+                ? [
+                    {
+                      label: getAuditMessages(model).stats.score,
+                      part: score.score,
+                      total: 100,
+                      tone:
+                        score.score >= 90
+                          ? ('success' as const)
+                          : score.score >= 70
+                            ? ('warning' as const)
+                            : ('danger' as const),
+                    },
+                  ]
+                : []),
               {
                 label: getAuditMessages(model).stats.checks,
                 part: audits.length - auditWarnings - auditInfos,
@@ -479,21 +475,6 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
                 total: audits.length,
                 tone: auditInfos > 0 ? 'warning' : 'success',
               },
-              ...(score
-                ? [
-                    {
-                      label: getAuditMessages(model).stats.score,
-                      part: score.score,
-                      total: 100,
-                      tone:
-                        score.score >= 90
-                          ? ('success' as const)
-                          : score.score >= 70
-                            ? ('warning' as const)
-                            : ('danger' as const),
-                    },
-                  ]
-                : []),
             ]}
           />
         </section>
@@ -505,11 +486,8 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
             <section key={title}>
               <BlockTitle>{title}</BlockTitle>
               <ul className={gridClass}>
-                {items.map(({ id, Icon, title: name }, index) => (
-                  <li
-                    key={id}
-                    className={cardSpan(index, items.length)}
-                  >
+                {items.map(({ id, Icon, title: name }) => (
+                  <li key={id}>
                     <Link
                       href={href(route, id)}
                       className={`${cardClass} tb:flex-col tb:gap-y-12 tb:p-8`}
@@ -532,11 +510,8 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
         <section>
           <BlockTitle>{t.links}</BlockTitle>
           <ul className={gridClass}>
-            {model.links.map((link, index) => (
-              <li
-                key={link.url}
-                className={cardSpan(index, model.links.length)}
-              >
+            {model.links.map((link) => (
+              <li key={link.url}>
                 <a
                   href={link.url}
                   target='_blank'

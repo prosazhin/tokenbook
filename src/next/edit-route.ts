@@ -50,7 +50,7 @@ function editGuard(request: Request, enabled: boolean, write = false) {
   return null;
 }
 
-/** Правки, после которых файлы контекста меняются: копии на диске обновляются, если включено `context.sync`. */
+/** После этих правок обновляем копии файлов контекста на диске. */
 const SYNC_ACTIONS = new Set([
   'rule',
   'token',
@@ -217,7 +217,12 @@ export function createEditRoute(
               }
               case 'settings-patch':
                 // Часть настроек прямо со страницы (пути, режим MCP, папка копий): остальные не трогаем.
-                await patchSettings(options.config, body.patch as Partial<Settings>, options.cwd);
+                await patchSettings(
+                  options.config,
+                  body.patch as Partial<Settings>,
+                  options.cwd,
+                  body.expected as Partial<Settings> | undefined
+                );
                 return Response.json({ ok: true });
               case 'translation':
                 return Response.json({
@@ -303,15 +308,25 @@ export function createEditRoute(
                 await finishOnboarding(await rootDirOf());
                 return Response.json({ ok: true });
               case 'generate':
+                if (body.items !== undefined && !Array.isArray(body.items))
+                  return Response.json({ error: 'Expected a list of formats' }, { status: 400 });
                 return Response.json({
                   ok: true,
-                  ...(await writeGenerated(options.config, options.cwd)),
+                  ...(await writeGenerated(options.config, options.cwd, {
+                    saveItems: body.items as Settings['generate'] | undefined,
+                    expectedItems: body.expectedItems as Settings['generate'] | undefined,
+                  })),
                 });
               case 'context':
                 return Response.json({
                   ok: true,
                   contextSyncWarning: null,
-                  ...(await writeContext(options.config, { cwd: options.cwd })),
+                  ...(await writeContext(options.config, {
+                    cwd: options.cwd,
+                    saveDir: typeof body.dir === 'string' ? body.dir : undefined,
+                    expectedDir:
+                      typeof body.expectedDir === 'string' ? body.expectedDir : undefined,
+                  })),
                 });
               default:
                 return Response.json({ error: 'Unknown action' }, { status: 400 });
@@ -323,9 +338,7 @@ export function createEditRoute(
 
           let contextSyncWarning: string | null = null;
           try {
-            const config = await loadConfig(options.config, options.cwd);
-            if (!config.context?.sync) return result;
-            await writeContext(options.config, { cwd: options.cwd });
+            await writeContext(options.config, { cwd: options.cwd, automatic: true });
           } catch (error) {
             contextSyncWarning = (error as Error).message;
           }

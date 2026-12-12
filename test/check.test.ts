@@ -206,3 +206,17 @@ describe('locales', () => {
     );
   });
 });
+
+it('rejects coerced strings and blank family names and ignores unknown inherited keys', () => {
+  for (const [type, value] of [
+    ['dimension', { unit: ['px'], value: 1 }],
+    ['fontWeight', ['bold']],
+    ['color', { ...srgb(0, 0, 0), hex: ['#000000'] }],
+    ['color', { ...srgb(0, 0, 0), colorSpace: ['srgb'] }],
+    ['strokeStyle', { dashArray: [], lineCap: ['round'] }],
+    ['fontFamily', ['Inter', ' ']],
+    ['fontFamily', ' '],
+  ] as const)
+    assert.ok(validateValue(type, value).errors.length);
+  assert.deepEqual(validateValue('__proto__', 1).errors, []);
+});

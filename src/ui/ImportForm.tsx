@@ -115,29 +115,21 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
 
   return (
     <Groups>
-      <Group
-        title={t.figmaImport}
-        badge={getEditMessages(edit).edit.experimental}
+      <Button
+        size='s'
+        color='primary'
+        disabled={!figma.configured || !figma.fileKey || busy}
+        loading={busy && from === 'figma'}
+        onClick={() => void run('figma', false)}
+        className='tb:w-auto! tb:self-start'
       >
-        <div className='tb:flex tb:flex-wrap tb:items-center tb:gap-x-8 tb:gap-y-8'>
-          <Button
-            size='s'
-            color='primary'
-            disabled={!figma.configured || !figma.fileKey || busy}
-            loading={busy && from === 'figma'}
-            onClick={() => void run('figma', false)}
-            className='tb:w-auto!'
-          >
-            {t.figmaLoad}
-          </Button>
-        </div>
-      </Group>
-
+        {t.figmaLoad}
+      </Button>
       <Group
         title={t.file}
         hint={t.fileHint}
       >
-        <div className='tb:flex tb:flex-col tb:gap-y-12'>
+        <div className='tb:flex tb:flex-col tb:gap-y-20'>
           <LabelGroup text={t.format}>
             <InlineRadioGroup
               size='s'

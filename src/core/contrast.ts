@@ -51,9 +51,15 @@ const oklabToLinear = (l: number, a: number, b: number) => {
 };
 /** Число или процент из CSS: `50%` → 0.5 (или `scale` процентов), `none` → 0. */
 const amount = (part: string, scale = 1) =>
-  part === 'none' ? 0 : part.endsWith('%') ? (parseFloat(part) / 100) * scale : Number(part);
+  part === 'none'
+    ? 0
+    : !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/.test(part)
+      ? NaN
+      : part.endsWith('%')
+        ? (parseFloat(part) / 100) * scale
+        : Number(part);
 const alphaOf = (part: string | undefined) => (part === undefined ? 1 : amount(part));
-const angleInDegrees = (part: string) => {
+export const angleInDegrees = (part: string) => {
   if (part === 'none') return 0;
   const angle = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)?$/.exec(part);
   if (!angle) return NaN;
@@ -69,16 +75,17 @@ function parseWideColor(value: string): Rgba | null {
   const [, fn, body] = match;
   const [main, slashAlpha, extra] = body.split('/').map((part) => part.trim());
   if (extra !== undefined) return null;
-  const parts = main.split(/[\s,]+/).filter(Boolean);
-  const legacyHsl = (fn === 'hsl' || fn === 'hsla') && main.includes(',') && parts.length === 4;
-  const alphaPart = legacyHsl && slashAlpha === undefined ? parts.pop() : slashAlpha;
+  const comma = main.includes(',');
+  if (comma && ((fn !== 'hsl' && fn !== 'hsla') || slashAlpha !== undefined)) return null;
+  const parts = main.split(comma ? /\s*,\s*/ : /\s+/);
+  const alphaPart = comma && parts.length === 4 ? parts.pop() : slashAlpha;
   const opacity = alphaOf(alphaPart);
   if (!Number.isFinite(opacity)) return null;
   const alpha = Math.min(1, Math.max(0, opacity));
   if (fn === 'color') {
     const [space, ...rest] = parts;
-    const c = rest.slice(0, 3).map((part) => amount(part));
-    if (c.length !== 3 || c.some(Number.isNaN)) return null;
+    const c = rest.map((part) => amount(part));
+    if (c.length !== 3 || !c.every(Number.isFinite)) return null;
     const linear =
       space === 'srgb'
         ? c.map(srgbToLinear)
@@ -105,8 +112,8 @@ function parseWideColor(value: string): Rgba | null {
   }
   if (fn === 'hsl' || fn === 'hsla') {
     const h = (((angleInDegrees(parts[0]) % 360) + 360) % 360) / 360;
-    const sat = amount(parts[1]);
-    const light = amount(parts[2]);
+    const sat = Math.min(1, Math.max(0, amount(parts[1], 100) / 100));
+    const light = Math.min(1, Math.max(0, amount(parts[2], 100) / 100));
     if (![h, sat, light].every(Number.isFinite)) return null;
     const q = light < 0.5 ? light * (1 + sat) : light + sat - light * sat;
     const p = 2 * light - q;
@@ -140,7 +147,7 @@ export function parseColor(css: string, roundConvertedChannels = true): Rgba | n
 }
 
 /** Только записи sRGB (hex и `rgb()`), без перевода из других пространств: для файлов под платформы. */
-export function parseSrgb(css: string): Rgba | null {
+export function parseSrgb(css: string, strictRange = false): Rgba | null {
   const value = css.trim().toLowerCase();
   const hex = value.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/)?.[1];
   if (hex) {
@@ -163,11 +170,18 @@ export function parseSrgb(css: string): Rgba | null {
     parts.some((part) => !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/.test(part))
   )
     return null;
+  const rgbValues = parts.slice(0, 3).map((part) => amount(part, 255));
+  const opacity = alphaOf(parts[3]);
+  if (
+    strictRange &&
+    (rgbValues.some((channel) => channel < 0 || channel > 255) || opacity < 0 || opacity > 1)
+  )
+    return null;
   return [
-    Math.min(255, Math.max(0, amount(parts[0], 255))),
-    Math.min(255, Math.max(0, amount(parts[1], 255))),
-    Math.min(255, Math.max(0, amount(parts[2], 255))),
-    Math.min(1, Math.max(0, alphaOf(parts[3]))),
+    Math.min(255, Math.max(0, rgbValues[0])),
+    Math.min(255, Math.max(0, rgbValues[1])),
+    Math.min(255, Math.max(0, rgbValues[2])),
+    Math.min(1, Math.max(0, opacity)),
   ];
 }
 

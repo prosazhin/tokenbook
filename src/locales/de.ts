@@ -33,6 +33,11 @@ const de: Record<string, string> = {
   'site.from': 'von',
   'site.to': 'bis',
   'site.openToken': 'Token öffnen',
+  'site.cardReload': 'Seite neu laden',
+  'site.cardOutdated': 'Laden Sie die Seite neu, um den Token anzuzeigen.',
+  'site.cardRetry': 'Erneut versuchen',
+  'site.cardLoadError': 'Die Tokendetails konnten nicht geladen werden. Versuchen Sie es erneut.',
+  'site.cardLoading': 'Tokendetails werden geladen…',
   'site.goTo': 'Öffnen',
   'site.type': 'Typ',
   'site.references': 'Verweise',
@@ -47,6 +52,7 @@ const de: Record<string, string> = {
   'site.nextToken': 'Nächster Token',
   'site.history': 'Änderungsverlauf',
   'site.historyAdded': 'Hinzugefügt',
+  'site.historyRenamed': 'Umbenannt',
   'site.searchClear': 'Suche leeren',
   'site.contrast': 'Kontrast',
   'site.contrastPair': 'Text / Hintergrund',
@@ -73,20 +79,20 @@ const de: Record<string, string> = {
   'site.agentsMcp.connect': 'Verbinden',
   'site.agentsMcp.howTitle': 'So funktioniert es',
   'site.agentsMcp.how':
-    'Der MCP-Server gibt einem KI-Agenten (Claude Code, Cursor, Codex) Ihre Tokens, Regeln und das Audit. Der Agent fragt den Server, statt zu raten.',
-  'site.agentsMcp.runTitle': 'Wo und wie Sie ihn starten',
+    'Über MCP kann Ihr Assistent Tokens nach Wert suchen, Regeln lesen und den Kontrast in verschiedenen Themes prüfen.',
+  'site.agentsMcp.runTitle': 'Website mit MCP starten',
   'site.agentsMcp.runLead':
-    'Der MCP-Server läuft auf Ihrer Domain: Ein Befehl liefert die Seite und den Server. Sie brauchen ein Hosting mit Node (VPS, Docker, jedes Node-Hosting).',
-  'site.agentsMcp.runBuild': '1. Bauen Sie die Seite auf Ihrem Computer oder in CI:',
+    'MCP benötigt Node.js. Übertragen Sie den Build, die Konfiguration und die Quelldateien des Projekts auf den Server.',
+  'site.agentsMcp.runBuild': '1. Erstellen Sie den Build lokal oder in der CI-Pipeline.',
   'site.agentsMcp.runStart':
-    '2. Starten Sie sie auf dem Server hinter Ihrer Domain (Port beliebig):',
+    '2. Starten Sie die Website und MCP auf einem freien Port des Servers.',
   'site.agentsMcp.runUrl':
-    'Der Server antwortet unter Ihrer Domain: https://your-domain/mcp. Agenten verbinden sich dorthin.',
+    'Geben Sie im Client die MCP-Adresse ein, etwa https://example.com/mcp. Wer auf diesen Endpunkt zugreifen kann, kann die Tokens lesen.',
   'site.agentsMcp.runOff':
-    'Ohne MCP: Fügen Sie --no-mcp hinzu. Die Befehle dev, build und start kennen --mcp und --no-mcp. Der Schalter hat Vorrang vor der Konfiguration.',
+    'Mit start --no-mcp deaktivieren Sie MCP. Die Optionen --mcp und --no-mcp haben Vorrang vor der Konfiguration.',
   'site.agentsMcp.runTestTitle': 'Probelauf auf Ihrem Computer',
   'site.agentsMcp.runTest':
-    'Um den Server vor der Veröffentlichung zu prüfen, starten Sie ihn auf localhost mit einem freien Port. Das ist nur ein Test: Der echte Server ist der Befehl start.',
+    'Starten Sie MCP lokal ohne Website-Build. Kopieren Sie die Adresse aus dem Terminal in Ihren Client.',
   'site.agentsMcp.hostTitle': 'Mit dem Server verbinden',
   'site.agentsMcp.toolsTitle': 'Was der Server kann',
   'site.agentsMcp.clients.claude.hint': 'Ein Befehl im Terminal:',
@@ -113,6 +119,7 @@ const de: Record<string, string> = {
   'site.agentsMcp.tools.find_tokens': 'Suche nach Name, Variable oder Wert',
   'site.agentsMcp.tools.nearest_token': 'nächster Token zu einer Farbe oder Größe',
   'site.agentsMcp.tools.get_token': 'ein ganzer Token: Werte, Verweise, Namen im Code',
+  'site.agentsMcp.tools.get_changelog': 'Tokenverlauf mit alten und neuen Werten',
   'site.agentsMcp.tools.resolve_reference': 'Endwert eines Verweises',
   'site.agentsMcp.tools.get_rules': 'Regeln zu einem Token',
   'site.agentsMcp.tools.list_rules': 'alle Regeln oder die Regeln eines Bereichs',
@@ -121,7 +128,7 @@ const de: Record<string, string> = {
   'site.agentsFiles': 'Dateien',
   'site.agentsHowTo': 'So verwenden Sie sie',
   'site.agentsFilesIntro':
-    'Die Dateien entstehen aus Ihren Tokens nach einer festen Vorlage, ein KI-Modell ist nicht nötig. Sie werden bei jeder Token-Änderung und bei jedem Build der Seite neu erstellt.',
+    'Wählen Sie eine Datei für einen Chat oder ein Skript. Tokenbook erstellt die Dateien aus veröffentlichten Tokens und Regeln.',
   'site.agentsConnect.link.title': 'Link teilen',
   'site.agentsConnect.link.hint': 'Der Agent findet die übrigen Dateien selbst.',
   'site.agentsConnect.repo.title': 'Im Repository ablegen',
@@ -141,6 +148,7 @@ const de: Record<string, string> = {
   'site.version': 'Version',
   'site.links': 'Links',
   'site.rulesGeneral': 'Allgemein',
+  'site.rulesOpenTokens': 'Tokens im Abschnitt „{section}“ anzeigen',
   'site.rulesMissing': 'Bereiche ohne Regeln',
   'site.statOf': 'von {total}',
   'site.rulesCount': 'Tokens mit Regeln',
@@ -152,6 +160,8 @@ const de: Record<string, string> = {
   'site.notFoundHome': 'Zurück zur Übersicht',
   'site.deprecated': 'Veraltet',
   'site.changelog': 'Änderungsprotokoll',
+  'site.resolvedValueChanged': 'Referenzierter Wert geändert',
+  'site.definitionChanged': 'Tokendefinition geändert',
   'site.changelogLead':
     'Token-Änderungen nach Tagen. Änderungen in Tokenbook erscheinen hier automatisch.',
   'site.changelogEmpty': 'Keine Änderungen',
@@ -197,9 +207,7 @@ const de: Record<string, string> = {
   'audit.legend.info': 'Rat oder Konvention — Ihre Entscheidung',
   'audit.legend.ok': 'nichts zu tun',
   'audit.todo': 'Was zu tun ist',
-  'audit.heuristic': 'der Schwellenwert ist ein Richtwert',
   'audit.noTheme': 'keine Themes',
-  'audit.showAll': 'Rest anzeigen ({count})',
   'audit.ratio': 'Kontrast',
   'audit.token': 'Token',
   'audit.findings.title': 'Prüfungen',
@@ -253,12 +261,10 @@ const de: Record<string, string> = {
   'audit.checks.nonText.fix':
     '{failing, plural, =0 {} other {Wenn man ein Feld oder eine Schaltfläche an diesem Rahmen oder Icon erkennt, machen Sie die Farbe kräftiger. Dekorative Linien und Trenner brauchen das nicht: Lassen Sie sie, wie sie sind.}}',
   'audit.checks.nonText.threshold': 'Schwelle 3:1',
-  'audit.checks.nonText.onSurface': 'auf der Fläche des Themes',
   'audit.checks.apca.title': 'Textgröße für jedes Paar (APCA)',
   'audit.checks.apca.nav': 'APCA',
   'audit.checks.apca.rule':
     'APCA ist ein neueres Verfahren für Kontrast, ein Kandidat für WCAG 3. Es berücksichtigt die Größe: Je schwächer der Kontrast, desto größer muss der Text sein. Das ist eine Orientierung, Anforderungen gibt es noch nicht.',
-  'audit.checks.apca.more': 'Für welche Textgröße jedes Paar taugt',
   'audit.checks.apca.stat':
     '{diverging, plural, =0 {Paare, bei denen die Verfahren übereinstimmen: {total}} other {{diverging} von {total} Paaren: Die Verfahren weichen ab}}',
   'audit.checks.apca.wcag': 'WCAG 2',
@@ -280,7 +286,7 @@ const de: Record<string, string> = {
     '{problems, plural, =0 {} other {Das sind keine Fehler. Farben, auf die nichts verweist, können Sie entfernen oder als Reserve behalten. Gleiche und fast gleiche Farben führen Sie besser zusammen.}}',
   'audit.checks.graph.similar': 'Fast gleiche Farben',
   'audit.checks.graph.similarHint':
-    'Diese Farben sehen auf dem Bildschirm gleich aus. Behalten Sie aus jedem Paar eine.',
+    'Vergleichen Sie die Farben in der Oberfläche. Fassen Sie sie zusammen, wenn sie denselben Zweck erfüllen.',
   'audit.checks.graph.layers.primitive': 'Primitive',
   'audit.checks.graph.layers.semantic': 'Semantisch',
   'audit.checks.graph.palette': 'Palette',
@@ -290,14 +296,14 @@ const de: Record<string, string> = {
   'audit.checks.cvd.title': 'Statusfarben und Farbenblindheit',
   'audit.checks.cvd.nav': 'Farbenblindheit',
   'audit.checks.cvd.rule':
-    'Wie Menschen mit Farbenblindheit die Farben für Erfolg, Fehler und Warnung sehen. Etwa jeder zwanzigste Mann unterscheidet Rot und Grün schlecht.',
+    'Vergleichen Sie die Farben für Erfolg, Fehler und Warnungen in den Simulationen.',
   'audit.checks.cvd.stat':
     '{merging, plural, =0 {Status sind unterscheidbar: {total} Paare} other {Status sind leicht zu verwechseln: {merging} von {total} Paaren}}',
   'audit.checks.cvd.fix':
     '{merging, plural, =0 {} other {Zeigen Sie einen Status nicht nur über die Farbe: Ergänzen Sie ein Icon oder eine Beschriftung, dann ist das kein Problem. Um die Farben selbst zu trennen, geben Sie ihnen unterschiedliche Helligkeit.}}',
   'audit.checks.cvd.closeness':
     '{closeness, select, same {fast gleich} hard {schwer zu unterscheiden} other {gut zu unterscheiden}}',
-  'audit.checks.cvd.views.normal': 'Normal',
+  'audit.checks.cvd.views.normal': 'Original',
   'audit.checks.cvd.views.prot': 'Protanopie',
   'audit.checks.cvd.views.deut': 'Deuteranopie',
   'audit.checks.cvd.views.trit': 'Tritanopie',
@@ -309,7 +315,6 @@ const de: Record<string, string> = {
   'audit.checks.cvd.merges': 'verschmelzen: {view}',
   'audit.checks.cvd.hard': 'schwer zu unterscheiden: {view}',
   'audit.checks.cvd.apart': 'unterscheidbar',
-  'audit.checks.cvd.scale': 'kleiner — ähnlicher',
   'audit.checks.scale.title': 'Helligkeit der Palettenstufen',
   'audit.checks.scale.nav': 'Skalen',
   'audit.checks.scale.rule':
@@ -355,7 +360,8 @@ const de: Record<string, string> = {
   'audit.checks.system.themesHint':
     'Ihre Nachbarn in der Gruppe ändern sich mit dem Theme, diese Farben nicht. Prüfen Sie, dass sie in jedem Theme gut lesbar sind.',
   'audit.checks.system.focus': 'Dünner Fokusrahmen',
-  'audit.checks.system.focusHint': 'Ein Fokusrahmen unter 2px fällt kaum auf (WCAG 2.4.13).',
+  'audit.checks.system.focusHint':
+    'Prüfen Sie, ob Fokusränder unter 2 px auf der Komponente und der Seite gut sichtbar sind.',
   'audit.checks.system.motion': 'Keine Option für reduzierte Bewegung',
   'audit.checks.system.motionHint':
     'Bewegungs-Tokens: {count}. Ergänzen Sie Tokens für reduzierte Bewegung (prefers-reduced-motion), zum Beispiel duration.reduced.',
@@ -365,7 +371,7 @@ const de: Record<string, string> = {
   'audit.checks.usage.title': 'Token-Verwendung im Code',
   'audit.checks.usage.nav': 'Im Code',
   'audit.checks.usage.rule':
-    'Welche Tokens im Code des Projekts stehen und welche nicht, und wo ein Wert von Hand statt eines Tokens geschrieben ist.',
+    'Suchen Sie in den ausgewählten Dateien nach CSS-Variablen der Tokens und fest eingetragenen Werten.',
   'audit.checks.usage.stat':
     '{unused, plural, =0 {{hardcoded, plural, =0 {Alle {total} Tokens stehen im Code (Dateien: {files})} other {Ungenutzt: {unused} von {total}, von Hand geschrieben: {hardcoded} (Dateien: {files})}}} other {Ungenutzt: {unused} von {total}, von Hand geschrieben: {hardcoded} (Dateien: {files})}}',
   'audit.checks.usage.scope': 'Dateien: {files}. Tokens im Code: {used} von {tokens}',
@@ -374,7 +380,7 @@ const de: Record<string, string> = {
   'audit.checks.usage.hardcoded': 'Handgeschriebene Werte statt eines Tokens',
   'audit.checks.usage.replace': 'Token verwenden',
   'audit.checks.usage.noToken': 'kein Token hat diesen Wert',
-  'audit.checks.usage.unused': 'Tokens, die nicht im Code stehen',
+  'audit.checks.usage.unused': 'In den geprüften Dateien nicht gefundene Tokens',
   'audit.checks.usage.top': 'Am häufigsten verwendet',
   'audit.checks.usage.uses': 'Erwähnungen: {count}, Dateien: {files}',
   'audit.checks.usage.setup.stat': 'Nicht eingerichtet',

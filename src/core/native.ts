@@ -2,6 +2,7 @@
 // Значения — готовые числа и цвета, без CSS-переменных: на устройстве их нет.
 
 import { parseSrgb as parseColor } from './contrast.ts';
+import { isObject } from './json.ts';
 import { toPixels } from './format.ts';
 import { modelTokens } from './tree.ts';
 import type { TokenbookModel, TokenModel } from './types.ts';
@@ -21,7 +22,7 @@ const words = (token: TokenModel) =>
 
 /** Длительность в миллисекундах: `200ms`, `0.2s`. */
 const toMs = (value: string) => {
-  const match = value.match(/^(-?[\d.]+)(ms|s)$/);
+  const match = value.match(/^(-?(?:\d+\.?\d*|\.\d+))(ms|s)$/);
   if (!match) return null;
   return match[2] === 's' ? Number(match[1]) * 1000 : Number(match[1]);
 };
@@ -31,33 +32,35 @@ const round = (value: number, digits = 3) => Number(value.toFixed(digits));
 /** Токены по видам: цвета, размеры, длительности, числа, шрифты, стили текста. */
 const groups = (model: TokenbookModel) => {
   const tokens = modelTokens(model).map(({ token }) => token);
-  const colors = tokens.filter((token) => token.type === 'color');
+  const main = tokens.filter((token) => Object.hasOwn(token.modes, model.modes[0]));
+  const colors = tokens.filter((token) =>
+    Object.values(token.modes).some((value) => (value.type ?? token.type) === 'color')
+  );
   const convertible = new Set(
     colors.filter((token) => Object.values(token.modes).some((value) => parseColor(value.css)))
   );
   return {
     colors: [...convertible],
     skipped: colors.filter((token) => !convertible.has(token)),
-    dimensions: tokens.filter(
-      (token) => token.type === 'dimension' && toPixels(css(token)) !== null
-    ),
-    durations: tokens.filter((token) => token.type === 'duration' && toMs(css(token)) !== null),
-    numbers: tokens.filter(
+    dimensions: main.filter((token) => token.type === 'dimension' && toPixels(css(token)) !== null),
+    durations: main.filter((token) => token.type === 'duration' && toMs(css(token)) !== null),
+    numbers: main.filter(
       (token) =>
         (token.type === 'number' || token.type === 'fontWeight') &&
         Number.isFinite(Number(css(token)))
     ),
-    families: tokens.filter((token) => token.type === 'fontFamily'),
-    styles: tokens.filter((token) => token.type === 'typography'),
+    families: main.filter((token) => token.type === 'fontFamily'),
+    styles: main.filter((token) => token.type === 'typography'),
   };
 };
 
-/** Имя семейства без запасных шрифтов и кавычек: `'Inter', system-ui` → `Inter`. */
-const familyName = (value?: string) =>
-  value
-    ?.split(',')[0]
-    ?.trim()
-    .replace(/^['"]|['"]$/g, '') ?? '';
+// Берём имя из исходного значения. В CSS запятые и кавычки могут быть частью имени.
+const familyName = (value: unknown) =>
+  typeof value === 'string'
+    ? value
+    : Array.isArray(value) && typeof value[0] === 'string'
+      ? value[0]
+      : '';
 
 /** Уникальные имена: второй `primary` станет `primary2`. */
 const uniqueNames = () => {
@@ -103,7 +106,7 @@ const SWIFT_WEIGHTS: Record<number, string> = {
   900: 'black',
 };
 const swiftWeight = (value?: string) =>
-  SWIFT_WEIGHTS[Math.round(Number(value) / 100) * 100] ?? 'regular';
+  SWIFT_WEIGHTS[Math.max(100, Math.min(900, Math.round(Number(value) / 100) * 100))] ?? 'regular';
 
 const swiftColor = (value: string) => {
   const [r, g, b, a] = parseColor(value)!;
@@ -130,7 +133,7 @@ export function swiftFile(model: TokenbookModel): string {
     for (const token of list) names.set(token, swiftIdentifier(unique(swiftName(token))));
   };
   [colors, dimensions, durations, numbers, families, styles].forEach(named);
-  const family = families[0] ? familyName(css(families[0])) : '';
+  const family = families[0] ? familyName(families[0].modes[base].value) : '';
 
   const colorLines = (mode: string) =>
     colors
@@ -189,7 +192,7 @@ export function swiftFile(model: TokenbookModel): string {
       'Durations',
       durations.map(
         (token) =>
-          `public static let ${names.get(token)}: Double = ${round(toMs(css(token))! / 1000)}`
+          `public static let ${names.get(token)}: Double = ${round(toMs(css(token))! / 1000, 7)}`
       )
     ),
     ...swiftEnum(
@@ -202,15 +205,15 @@ export function swiftFile(model: TokenbookModel): string {
       'FontFamilies',
       families.map(
         (token) =>
-          `public static let ${names.get(token)} = ${JSON.stringify(familyName(css(token)))}`
+          `public static let ${names.get(token)} = ${JSON.stringify(familyName(token.modes[base].value))}`
       )
     ),
     ...swiftEnum(
       'Fonts',
       styles.map((token) => {
-        const fields = Object.values(token.modes)[0]?.fields ?? {};
+        const { value, fields = {} } = token.modes[base];
         const size = round(toPixels(fields.fontSize ?? '') ?? 16, 2);
-        const name = familyName(fields.fontFamily) || family;
+        const name = familyName(isObject(value) ? value.fontFamily : undefined) || family;
         const font = name
           ? `Font.custom(${JSON.stringify(name)}, size: ${size})`
           : `Font.system(size: ${size})`;
@@ -244,8 +247,9 @@ const xmlComment = (value: string) => value.replace(/-(?=-)/g, '- ');
 
 /** Размер шрифта — в `sp`, остальное — в `dp` (1px CSS = 1dp). */
 const isFontSize = (token: TokenModel) =>
-  token.path.some((part) => /^(font|text|type|typography)$/i.test(part)) &&
-  token.path.some((part) => /size/i.test(part));
+  token.path.some((part) => /^font[-_]?size(?:s|[-_].*)?$/i.test(part)) ||
+  (token.path.some((part) => /^(font|text|type|typography)$/i.test(part)) &&
+    token.path.some((part) => /size/i.test(part)));
 
 /**
  * \`tokens.xml\` для \`res/values\`: цвета, размеры, длительности, числа и шрифты основной темы.
@@ -300,7 +304,8 @@ export function androidFile(model: TokenbookModel): string {
         : `  <item name="${name.get(token)}" format="float" type="dimen">${Number(css(token))}</item>`
     ),
     ...families.map(
-      (token) => `  <string name="${name.get(token)}">${escapeXml(familyName(css(token)))}</string>`
+      (token) =>
+        `  <string name="${name.get(token)}">${escapeXml(familyName(token.modes[base].value).replace(/['"\\]|^[@?]/g, '\\$&'))}</string>`
     ),
     '</resources>',
     '',
