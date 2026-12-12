@@ -291,6 +291,50 @@ it('uses search and token cards in the published site', { timeout: 90_000 }, asy
 });
 
 it(
+  'opens the token theme menu below the trigger and grows to the left',
+  { timeout: 90000 },
+  async (t) => {
+    const theme = 'dark-with-extra-high-contrast';
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        locale: 'en',
+        source: ['tokens.json'],
+        themes: { light: ['tokens.json'], [theme]: ['dark.json'] },
+      },
+      'tokens.json': { color: { text: { primary: { $type: 'color', $value: '#111111' } } } },
+      'dark.json': { color: { text: { primary: { $type: 'color', $value: '#ffffff' } } } },
+    });
+    symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'junction');
+    const origin = await startTokenbook(t, dir, 'dev');
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.TOKENBOOK_TEST_CHROMIUM,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(`${origin}/tokens/`);
+    const trigger = page.getByRole('button', { name: 'Themes: Light', exact: true });
+    const menu = page.getByRole('dialog', { name: 'Themes', exact: true });
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await trigger.press('Enter');
+      await menu.waitFor();
+      const button = await trigger.boundingBox();
+      const panel = await menu.boundingBox();
+      assert.ok(button && panel);
+      assert.ok(panel.y >= button.y + button.height);
+      assert.ok(Math.abs(panel.x + panel.width - button.x - button.width) < 1);
+      assert.ok(panel.x >= 0 && panel.width > 208 && panel.width <= width - 32);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+    }
+    await trigger.click();
+    await menu.getByRole('button', { name: theme }).click();
+    await page.getByRole('button', { name: `Themes: ${theme}` }).waitFor();
+  }
+);
+
+it(
   'refreshes CSS previews when paths and selected formats change',
   { timeout: 90000 },
   async (t) => {

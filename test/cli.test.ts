@@ -1445,7 +1445,7 @@ require('node:module').syncBuiltinESMExports();
     assert.equal(JSON.parse(readFileSync(join(out, 'tokens.json'), 'utf8')).tokens.length, 293);
     // Выбор темы доступен с клавиатуры.
     assert.match(section, /Тёмная/);
-    assert.match(section, /aria-label="Темы"[^>]*role="combobox"/);
+    assert.match(section, /<button[^>]*aria-label="Темы: Светлая"[^>]*aria-haspopup="dialog"/);
     assert.match(section, /href="\/tokens\/#colors"/);
     // Ссылка из правила `color.text`: basePath нет, слэш перед `?token=`.
     assert.match(section, /href="\/tokens\/\?token=color\.success\.300"/);

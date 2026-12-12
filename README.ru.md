@@ -9,6 +9,10 @@
 
 Tokenbook собирает из дизайн-токенов [DTCG 2025.10](https://www.designtokens.org/tr/2025.10/format/) сайт с поиском. В карточке токена можно сравнить значения по темам, проследить ссылки и скопировать CSS. Правьте исходники в браузере, запускайте проверки в CI и публикуйте документацию как статический сайт или часть приложения Next.js.
 
+🌐 [Сайт](https://prosazhin.dev/tokenbook?lang=ru) ·
+📖 [Документация](https://prosazhin.dev/docs/tokenbook?lang=ru) ·
+🧪 [Пример — pbstyles](https://prosazhin.github.io/pbstyles/)
+
 [Быстрый старт](#быстрый-старт) · [Веб-интерфейс](#веб-интерфейс) · [CLI](#cli) · [Настройка](#настройка) · [Публикация](#публикация-сайта) · [Контекст для ИИ](#контекст-для-ии) · [API](#api-для-nodejs) · [Next.js](#nextjs-app-router) · [Пример](#пример) · [Разработка](#разработка)
 
 ## Что умеет пакет
@@ -263,9 +267,11 @@ export const generateStaticParams = tokenbook.cardRoute.generateStaticParams;
 
 ## Пример
 
-Команды ниже выполняйте из корня репозитория Tokenbook после `npm ci` и `npm run build`.
+[Открыть каталог токенов pbstyles](https://prosazhin.github.io/pbstyles/)
 
-[Пример pbstyles](examples/pbstyles) включает светлую и тёмную темы, токены компонентов, страницы и правила на Markdown, журнал изменений и код для аудита использования.
+[Локальный пример pbstyles](examples/pbstyles) включает светлую и тёмную темы, токены компонентов, страницы и правила на Markdown, журнал изменений и код для аудита использования.
+
+Команды ниже выполняйте из корня репозитория Tokenbook после `npm ci` и `npm run build`.
 
 ```bash
 npm run dev:pbstyles

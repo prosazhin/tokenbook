@@ -1,7 +1,8 @@
 'use client';
 
-import { Select } from '@prosazhin/pbcomponents';
-import { createContext, useContext, useState, type CSSProperties, type ReactNode } from 'react';
+import { CheckIcon } from '@heroicons/react/16/solid';
+import { Button, Popover } from '@prosazhin/pbcomponents';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 
 const ModeContext = createContext<string | null>(null);
 const ModeSetContext = createContext<(mode: string) => void>(() => {});
@@ -28,22 +29,42 @@ export const ModeToggle = ({
   const setMode = useContext(ModeSetContext);
   if (modes.length < 2 || mode === null) return null;
   const current = modes.find((item) => item.id === mode) ?? modes[0];
-  // Ширина — по самому длинному названию темы: поля по бокам и стрелка — 42px.
-  const longest = Math.max(...modes.map((item) => item.title.length));
   return (
-    <span
-      className='tb:block'
-      style={{ '--tb-mode-w': `calc(${longest + 1}ch + 42px)` } as CSSProperties}
+    <Popover
+      placement='bottom-end'
+      portal
     >
-      <Select
-        size='s'
+      <Popover.Trigger>
+        <Button
+          size='s'
+          theme='border'
+          color='secondary'
+          aria-label={`${label}: ${current.title}`}
+          className='tb:w-auto! tb:min-w-128 tb:max-w-[min(320px,80vw)]'
+          textClassName='tb:w-full tb:text-left tb:[&>span]:truncate'
+        >
+          {current.title}
+        </Button>
+      </Popover.Trigger>
+      <Popover.Content
         aria-label={label}
-        options={modes.map((item) => ({ display: item.title, value: item.id }))}
-        value={{ display: current.title, value: current.id }}
-        onChange={(option) => option?.value && setMode(option.value)}
-        wrapperClassName='tb:w-(--tb-mode-w)!'
-      />
-    </span>
+        className='tb:w-max! tb:min-w-[min(208px,90vw)] tb:max-w-[calc(100vw-32px)]!'
+      >
+        {modes.map(({ id, title }) => (
+          <Popover.Item
+            key={id}
+            aria-pressed={id === current.id}
+            className='tb:max-h-none!'
+            textClassName='tb:wrap-anywhere'
+            rightIcon={CheckIcon}
+            rightIconClassName={id === current.id ? undefined : 'tb:invisible'}
+            onClick={() => setMode(id)}
+          >
+            {title}
+          </Popover.Item>
+        ))}
+      </Popover.Content>
+    </Popover>
   );
 };
 

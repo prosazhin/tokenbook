@@ -9,6 +9,10 @@
 
 Tokenbook turns [DTCG 2025.10](https://www.designtokens.org/tr/2025.10/format/) design tokens into a searchable site. Compare values across themes, follow references, and copy the CSS for a token. Edit the source files in a local web app, run checks in CI, and publish the result as a static site or part of a Next.js app.
 
+🌐 [Website](https://prosazhin.dev/tokenbook?lang=en) ·
+📖 [Documentation](https://prosazhin.dev/docs/tokenbook?lang=en) ·
+🧪 [Live example — pbstyles](https://prosazhin.github.io/pbstyles/)
+
 [Quick start](#quick-start) · [Web interface](#web-interface) · [CLI](#cli) · [Configuration](#configuration) · [Publishing](#publishing-a-site) · [AI context](#ai-context) · [API](#nodejs-api) · [Next.js](#nextjs-app-router) · [Example](#example) · [Development](#development)
 
 ## What the package does
@@ -263,9 +267,11 @@ export const generateStaticParams = tokenbook.cardRoute.generateStaticParams;
 
 ## Example
 
-Run the commands below from the Tokenbook repository root after `npm ci` and `npm run build`.
+[Browse the pbstyles token catalog](https://prosazhin.github.io/pbstyles/)
 
-The [pbstyles example](examples/pbstyles) includes light and dark themes, component tokens, Markdown pages and rules, a changelog, and sample code for the usage audit.
+The [local pbstyles example](examples/pbstyles) includes light and dark themes, component tokens, Markdown pages and rules, a changelog, and sample code for the usage audit.
+
+Run the commands below from the Tokenbook repository root after `npm ci` and `npm run build`.
 
 ```bash
 npm run dev:pbstyles
