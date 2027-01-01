@@ -149,6 +149,7 @@ vite.config.ts.timestamp-*
 .turbo
 
 # tokenbook
+/PILOT.ru.md
 dist/
 .tokenbook/
 tokenbook-static*/
