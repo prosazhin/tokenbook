@@ -101,7 +101,7 @@ describe('checkTokens', () => {
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.warnings, []);
     assert.equal(report.tokens, 1);
-    assert.match(formatCheckReport(report), /0 errors, 0 warnings · 1 token in 1 file/);
+    assert.match(formatCheckReport(report), /0 errors, 0 warnings, 1 token in 1 file/);
   });
 
   it('finds errors and warnings with file paths', async () => {

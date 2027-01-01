@@ -9,6 +9,11 @@
 @source '../ui';
 @source '../next';
 
+.tb-root:has(.tb-assistant-launcher) .tb-settings-actions {
+  @apply tb:sticky tb:bottom-0 tb:z-10 tb:bg-basic-0 tb:pr-68;
+  box-shadow: 0 -12px 12px -4px var(--theme-color-basic-0);
+}
+
 @layer base {
   .tb-root,
   .tb-root *,
@@ -154,7 +159,7 @@
 
 /* Режим правки: справа от карточки — место под кнопку «Редактировать», чтобы она не перекрывала текст. */
 .tb-rule-slot > .tb-rule {
-  @apply tb:pr-40;
+  @apply tb:pr-48;
 }
 
 /*
@@ -236,9 +241,9 @@
   }
 }
 
-/* Текст правил из rules/*.md. */
+/* Markdown пользовательских страниц и правил. */
 .tb-prose {
-  @apply tb:text-t16 tb:text-text-primary tb:max-w-720;
+  @apply tb:text-t16 tb:text-text-primary tb:max-w-720 tb:wrap-anywhere;
 
   & > * + * {
     @apply tb:mt-12;
@@ -384,5 +389,82 @@
   }
   :root:not([data-theme='light']) .tb-logo-light {
     display: none;
+  }
+}
+
+/* У Dialog общий отступ для больших окон. Здесь помещается одна колонка полей. */
+#tb-ai-settings .pbc-scrollbar-hidden:has(> .tb-ai-title) {
+  @apply tb:px-24 tb:pt-56 tb:pb-24 tb:desktop:p-32;
+}
+
+html:has(.tb-chat[open]) {
+  overflow: hidden;
+}
+
+.tb-chat::backdrop {
+  background: rgb(15 23 42 / 32%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tb-chat[open] {
+    animation: tb-chat-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .tb-chat[open]::backdrop {
+    animation: tb-chat-fade 200ms ease-out;
+  }
+  .tb-chat[open][data-closing] {
+    animation: tb-chat-out 160ms ease-in forwards;
+  }
+  .tb-chat[open][data-closing]::backdrop {
+    animation: tb-chat-fade-out 160ms ease-in forwards;
+  }
+}
+
+@keyframes tb-chat-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+@keyframes tb-chat-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes tb-chat-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes tb-chat-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes tb-chat-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.tb-chat[open] {
+  container-type: size;
+}
+
+.tb-chat [role='log']:has(> .tb-chat-empty) {
+  padding-bottom: 28px;
+  scroll-padding-block: 4px;
+}
+
+@container (height < 420px) {
+  .tb-chat [role='log']:has(> .tb-chat-empty) {
+    padding-block: 4px;
+  }
+
+  .tb-chat-empty {
+    gap: 4px;
+  }
+
+  .tb-chat-empty h3 {
+    @apply tb:text-h20;
   }
 }

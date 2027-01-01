@@ -1,10 +1,11 @@
 'use client';
 
+import { AssistantSettings } from './Assistant.tsx';
 import { ArrowDownTrayIcon, ArrowUpTrayIcon, TrashIcon } from '@heroicons/react/16/solid';
 import { Button, Input, Select, Textarea, Tooltip } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
 import { useRouter } from 'next/navigation';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AUDIT_CHECKS,
   BASE_PATH,
@@ -16,6 +17,7 @@ import {
   CARD_BLOCKS,
 } from '../core/features.ts';
 import type { FigmaStatus } from '../core/import.ts';
+import { isObject, type Json } from '../core/json.ts';
 import type { Settings } from '../core/settings.ts';
 import type { Locale, PublishConfig } from '../core/types.ts';
 import { languageName } from '../i18n-custom.ts';
@@ -87,6 +89,7 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
   const edit = useEdit();
   const { audit } = useClientText();
   const router = useRouter();
+  const [incoming, setIncoming] = useState(settings);
   const [form, setForm] = useState(settings);
   const [original, setOriginal] = useState(settings);
   const [message, setMessage] = useState<Notice>(null);
@@ -98,13 +101,83 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
   const [langBusy, setLangBusy] = useState<'upload' | null>(null);
   const [langMessage, setLangMessage] = useState<Notice>(null);
   const translationInput = useRef<HTMLInputElement | null>(null);
+  const formDirty = JSON.stringify(form) !== JSON.stringify(original);
+  const figmaDirty = fileKey !== figma.fileKey;
+  const dirty = formDirty || figmaDirty;
+  const warning = edit && dirty ? getEditMessages(edit).settingsPage.leave : null;
+  useEffect(() => {
+    if (!warning) return;
+    const unload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const confirmLeave = (event: Event) => {
+      if (!window.confirm(warning)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    const click = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      const link = (event.target as Element | null)?.closest?.('a');
+      if (
+        !(link instanceof HTMLAnchorElement) ||
+        (link.target && link.target !== '_self') ||
+        link.hasAttribute('download') ||
+        link.origin !== location.origin ||
+        link.pathname === location.pathname
+      )
+        return;
+      confirmLeave(event);
+    };
+    // popstate приходит уже после смены адреса. Отменить Back можно до перехода.
+    const traverse = (event: NavigateEvent) => {
+      if (
+        event.navigationType !== 'traverse' ||
+        !event.cancelable ||
+        !event.destination.sameDocument
+      )
+        return;
+      if (new URL(event.destination.url).pathname !== location.pathname) confirmLeave(event);
+    };
+    window.addEventListener('beforeunload', unload);
+    // Поиск и выбор языка вызывают router.push без нажатия на ссылку.
+    window.addEventListener('tokenbook:before-navigate', confirmLeave);
+    document.addEventListener('click', click, true);
+    window.navigation?.addEventListener('navigate', traverse);
+    return () => {
+      window.removeEventListener('beforeunload', unload);
+      window.removeEventListener('tokenbook:before-navigate', confirmLeave);
+      document.removeEventListener('click', click, true);
+      window.navigation?.removeEventListener('navigate', traverse);
+    };
+  }, [warning]);
   if (!edit) return null;
   const t = getEditMessages(edit).settingsPage;
   const importText = getEditMessages(edit).importPage;
   const tabs = getEditMessages(edit).settingsTabs;
-  const formDirty = JSON.stringify(form) !== JSON.stringify(original);
-  const figmaDirty = fileKey !== figma.fileKey;
-  const dirty = formDirty || figmaDirty;
+  const external = (Object.keys(settings) as (keyof Settings)[]).filter(
+    (key) => JSON.stringify(settings[key]) !== JSON.stringify(original[key])
+  );
+  if (incoming !== settings && (!formDirty || !external.length)) {
+    setIncoming(settings);
+    if (!formDirty && external.length) {
+      setForm(settings);
+      setLogos({});
+      setOriginal(settings);
+      setMessage(null);
+    }
+  }
+  const conflict = external.length > 0 && formDirty;
+  const common = getEditMessages(edit).edit;
 
   const patch = (next: Partial<Settings>) => {
     setForm((current) => ({ ...current, ...next }));
@@ -281,6 +354,62 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
 
   return (
     <div className='tb:flex tb:flex-col tb:gap-y-32'>
+      {conflict && (
+        <details className='tb:text-t14 tb:rounded-12 tb:bg-warning-50 tb:p-12'>
+          <summary className='tb:cursor-pointer'>
+            {common.external} {common.compareDisk}
+          </summary>
+          {external.map((key) => (
+            <pre
+              key={key}
+              className='tb:my-8 tb:whitespace-pre-wrap tb:break-all'
+            >
+              <strong className='tb:block'>{key}</strong>
+              {JSON.stringify(settings[key], null, 2)}
+              {Array.isArray(form[key]) &&
+                JSON.stringify(form[key]) !== JSON.stringify(original[key]) &&
+                JSON.stringify(form[key]) !== JSON.stringify(settings[key]) && (
+                  <strong className='tb:block'>{common.listConflict}</strong>
+                )}
+            </pre>
+          ))}
+          <Button
+            size='s'
+            theme='border'
+            onClick={() => {
+              // Переносим только изменённые поля, в том числе внутри brand, context и карт флагов.
+              // Списки сохраняем целиком: у строк формы нет устойчивых идентификаторов.
+              const merged = { ...settings };
+              const pending: [Json, Json, Json][] = [[{ ...original }, { ...form }, merged]];
+              for (const [old, draft, target] of pending) {
+                for (const key of new Set([...Object.keys(old), ...Object.keys(draft)])) {
+                  const previous = old[key],
+                    value = draft[key],
+                    latest = target[key];
+                  if (JSON.stringify(previous) === JSON.stringify(value)) continue;
+                  if (!Object.hasOwn(draft, key)) delete target[key];
+                  else if (isObject(previous) && isObject(value) && isObject(latest)) {
+                    const next = { ...latest };
+                    target[key] = next;
+                    pending.push([previous, value, next]);
+                  } else
+                    Object.defineProperty(target, key, {
+                      value,
+                      enumerable: true,
+                      writable: true,
+                      configurable: true,
+                    });
+                }
+              }
+              setForm(merged);
+              setOriginal(settings);
+              setMessage(null);
+            }}
+          >
+            {common.keepDraft}
+          </Button>
+        </details>
+      )}
       <PageTabs
         label={getEditMessages(edit).settingsTabsLabel}
         tabs={[
@@ -767,6 +896,7 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
             hash: 'ai',
             content: (
               <Groups>
+                <AssistantSettings />
                 <Part {...part('context')}>
                   <LabelGroup text={t.contextFilesTitle}>
                     <OptionGrid>
@@ -851,7 +981,7 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
       {/* Одна кнопка на всю форму, всегда на виду; липнет к низу экрана, когда есть что сохранять. */}
       <div
         className={clsx(
-          'tb:flex tb:flex-wrap tb:items-center tb:gap-x-12 tb:gap-y-8 tb:py-16',
+          'tb-settings-actions tb:flex tb:flex-wrap tb:items-center tb:gap-x-12 tb:gap-y-8 tb:py-16',
           dirty &&
             'tb:bg-basic-0 tb:sticky tb:bottom-0 tb:z-10 tb:shadow-[0_-16px_12px_-4px_var(--theme-color-basic-0)]'
         )}
@@ -859,7 +989,7 @@ const SettingsForm = ({ settings, sections, figma, importForm }: SettingsFormPro
         <Button
           size='m'
           color='primary'
-          disabled={!dirty}
+          disabled={!dirty || conflict || edit.stale}
           loading={busy}
           onClick={() => void save()}
           className='tb:w-auto!'

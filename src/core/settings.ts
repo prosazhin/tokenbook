@@ -33,7 +33,7 @@ import {
 } from './features.ts';
 import { isObject, type Json } from './json.ts';
 import { buildModel } from './load.ts';
-import { loadConfig } from './token-sources.ts';
+import { loadConfig, themeEntries } from './token-sources.ts';
 import { checkLocaleCode, defaultLocales, knownLocales } from './translations.ts';
 import type {
   BrandConfig,
@@ -119,7 +119,7 @@ export function settingsFromConfig(config: ResolvedConfig): Settings {
       (item) => knownLocales(config).includes(item)
     ),
     translations: config.translations ?? {},
-    themes: Object.entries(config.themes ?? {}).map(([name, files]) => ({
+    themes: themeEntries(config).map(([name, files]) => ({
       name,
       files,
       surface:
@@ -219,7 +219,8 @@ function apply(
     if (!THEME_NAME.test(name))
       throw new Error(`Theme name must be letters, digits, - or _: "${name}"`);
     if (themes.has(name)) throw new Error(`Theme "${name}" is listed twice`);
-    if (files.length === 0) throw new Error(`Theme "${name}" needs at least one file`);
+    if (files.length === 0 && themes.size > 0)
+      throw new Error(`Theme "${name}" needs at least one file`);
     themes.set(name, files);
     if (theme.surface.trim()) surface.set(name, theme.surface.trim());
   }

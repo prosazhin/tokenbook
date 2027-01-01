@@ -38,14 +38,20 @@ const Pills = ({ items, index, onChange, label }: PillsProps) => {
     list.addEventListener('wheel', wheel, { passive: false });
     // Только саму ленту, по горизонтали: `scrollIntoView` двигал бы и страницу — на общей странице
     // токенов это сбивало переход по якорю к разделу ниже.
-    const selected = list.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (selected) {
+    const observer = new ResizeObserver(() => {
+      const selected = list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!selected) return;
       const box = list.getBoundingClientRect();
       const rect = selected.getBoundingClientRect();
+      const end = box.right - parseFloat(getComputedStyle(list).paddingRight);
       if (rect.left < box.left) list.scrollLeft -= box.left - rect.left;
-      else if (rect.right > box.right) list.scrollLeft += rect.right - box.right;
-    }
-    return () => list.removeEventListener('wheel', wheel);
+      else if (rect.right > end) list.scrollLeft += rect.right - end;
+    });
+    observer.observe(list);
+    return () => {
+      observer.disconnect();
+      list.removeEventListener('wheel', wheel);
+    };
   }, [index]);
 
   return (

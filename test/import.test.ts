@@ -17,8 +17,13 @@ import {
   saveFigma,
   writeImport,
 } from '../src/core/import.ts';
+import { checkTokens } from '../src/core/check.ts';
+import { generateFile } from '../src/core/css.ts';
+import { readSettings, writeSettings } from '../src/core/settings.ts';
+import { loadConfig } from '../src/core/token-sources.ts';
 import { deleteToken } from '../src/core/edit.ts';
 import { loadTokenbook } from '../src/core/load.ts';
+import { modelTokens } from '../src/core/tree.ts';
 import { fixture } from './helpers.ts';
 
 const variables = {
@@ -300,6 +305,53 @@ if (result.connectError) {
     );
   });
 
+  it('counts YAML definitions like the loader across preview, connection and repeat', async () => {
+    const dir = await project();
+    const config = join(dir, 'tokenbook.config.json');
+    const request = {
+      format: 'yaml' as const,
+      from: 'files' as const,
+      connect: true,
+      files: [
+        { name: 'legacy.yaml', text: 'space: { sm: { type: dimension, value: 8px } }' },
+        {
+          name: 'sizes.yaml',
+          text: 'size: { type: dimension, md: { value: { value: 16, unit: px } }, lg: { value: 24px } }',
+        },
+        {
+          name: 'dtcg.yaml',
+          text: 'radius: { $type: dimension, $root: { $value: 4px }, $extensions: { hidden: { $value: 5px } } }',
+        },
+      ],
+    };
+    const preview = await runImport(config, request);
+    assert.deepEqual(
+      preview.files.map((file) => file.tokens),
+      [1, 2, 1]
+    );
+    assert.ok(!existsSync(join(dir, 'tokens/legacy.json')));
+    const saved = await runImport(config, { ...request, write: true });
+    assert.deepEqual(saved.files, preview.files);
+    assert.equal(saved.connected?.source, true);
+    const model = await loadTokenbook(config);
+    assert.equal(model.count, 5);
+    const values = Object.fromEntries(
+      modelTokens(model).map(({ token }) => [token.id, token.modes.default.css])
+    );
+    assert.equal(values['space.sm'], '8px');
+    assert.equal(values['size.md'], '16px');
+    assert.equal(values['size.lg'], '24px');
+    assert.equal(values.radius, '4px');
+    const again = await runImport(config, { ...request, write: true });
+    assert.deepEqual(
+      again.files,
+      preview.files.map((file) => ({ ...file, exists: true }))
+    );
+    assert.deepEqual(again.written, []);
+    assert.deepEqual(again.skipped, saved.written);
+    assert.equal(again.connected?.source, false);
+  });
+
   it('shows the result first and writes only on request, never over existing files', async () => {
     const dir = await project();
     const config = join(dir, 'tokenbook.config.json');
@@ -328,6 +380,239 @@ if (result.connectError) {
     const history = (await loadTokenbook(config)).changelog;
     assert.equal(history.length, 1);
     assert.equal(history[0].added.length, 1);
+  });
+
+  const css = {
+    format: 'css' as const,
+    from: 'files' as const,
+    files: [
+      { name: 'space.css', text: ":root { --size: 8px; } [data-theme='dark'] { --size: 16px; }" },
+    ],
+    out: 'design',
+    write: true,
+    connect: true,
+  };
+
+  for (const connect of [true, false]) {
+    it(`keeps CSS root values when connecting the first theme ${connect ? 'immediately' : 'later'}`, async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': { title: 'Test', source: ['base.json'] },
+        'base.json': {},
+      });
+      const file = join(dir, 'tokenbook.config.json');
+      const done = await runImport(file, { ...css, connect });
+      assert.equal(done.connectError, undefined);
+      assert.equal(done.written?.length, 2);
+      if (!connect) {
+        assert.equal(JSON.parse(readFileSync(file, 'utf8')).themes, undefined);
+        const plan = planImport('css', [{ name: 'space', json: {}, text: css.files[0].text }]);
+        await connectImport(file, plan, 'design');
+        assert.deepEqual(await connectImport(file, plan, 'design'), { source: false, themes: [] });
+      }
+      const model = await loadTokenbook(file);
+      assert.deepEqual(model.modes, ['default', 'dark']);
+      const { modes } = modelTokens(model)[0].token;
+      assert.equal(modes.default.css, '8px');
+      assert.equal(modes.dark.css, '16px');
+      assert.match(
+        generateFile(model, 'css'),
+        /:root \{\s*--size: 8px;\s*\}\s*\[data-theme="dark"\] \{\s*--size: 16px;/
+      );
+      assert.deepEqual((await checkTokens(await loadConfig(file))).errors, []);
+      await writeSettings(file, { ...(await readSettings(file)), title: 'Updated' });
+      const again = await runImport(file, css);
+      assert.deepEqual(again.connected, { source: false, themes: [] });
+      assert.equal(again.skipped?.length, 2);
+    });
+  }
+
+  for (const extra of ['', '[data-theme=dark] { --size: 24px; }']) {
+    it(`keeps CSS root before a numeric theme${extra ? ' alongside a named theme' : ''}`, async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': { title: 'Test', source: ['base.json'] },
+        'base.json': {},
+      });
+      const file = join(dir, 'tokenbook.config.json');
+      const text = `:root { --size: 8px; } ${extra} [data-theme="1"] { --size: 16px; }`;
+      const request = { ...css, files: [{ name: 'space.css', text }] };
+      assert.equal((await runImport(file, request)).connectError, undefined);
+      const model = await loadTokenbook(file);
+      assert.deepEqual(model.modes, extra ? ['default', '1', 'dark'] : ['default', '1']);
+      const { modes } = modelTokens(model)[0].token;
+      assert.equal(modes.default.css, '8px');
+      assert.equal(modes['1'].css, '16px');
+      const generated = generateFile(model, 'css');
+      assert.match(generated, /:root \{\s*--size: 8px;/);
+      assert.match(generated, /\[data-theme="1"\] \{\s*--size: 16px;/);
+      if (extra) assert.match(generated, /\[data-theme="dark"\] \{\s*--size: 24px;/);
+      assert.deepEqual((await checkTokens(await loadConfig(file))).errors, []);
+      const settings = await readSettings(file);
+      assert.deepEqual(
+        settings.themes.map(({ name }) => name),
+        model.modes
+      );
+      await writeSettings(file, { ...settings, title: 'Updated' });
+      assert.deepEqual((await runImport(file, request)).connected, { source: false, themes: [] });
+      assert.equal(generateFile(await loadTokenbook(file), 'css'), generated);
+    });
+  }
+
+  it('keeps occupied CSS files and adds no theme for root alone', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['base.json'] },
+      'base.json': {},
+      'design/space.json': { size: { $type: 'dimension', $value: { value: 12, unit: 'px' } } },
+    });
+    const file = join(dir, 'tokenbook.config.json');
+    const root = await runImport(file, {
+      ...css,
+      files: [{ name: 'space.css', text: ':root { --size: 8px; }' }],
+    });
+    assert.deepEqual(root.skipped, ['design/space.json']);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).themes, undefined);
+    const done = await runImport(file, css);
+    assert.deepEqual(done.skipped, ['design/space.json']);
+    const { modes } = modelTokens(await loadTokenbook(file))[0].token;
+    assert.equal(modes.default.css, '12px');
+    assert.equal(modes.dark.css, '16px');
+  });
+
+  it('appends a CSS override to an existing theme once and loads both modes', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        source: ['base.json'],
+        themes: { light: ['light.json'], dark: ['dark.json'] },
+      },
+      'base.json': { a: { $type: 'number', $value: 1 } },
+      'light.json': {},
+      'dark.json': { a: { $type: 'number', $value: 2 } },
+    });
+    const file = join(dir, 'tokenbook.config.json');
+    const done = await runImport(file, css);
+    assert.equal(done.catalogCount, 2);
+    assert.deepEqual(done.connected, { source: true, themes: ['dark'] });
+    const saved = readFileSync(file, 'utf8');
+    assert.deepEqual(JSON.parse(saved).themes.dark, ['dark.json', 'design/themes/dark.json']);
+    const tokens = modelTokens(await loadTokenbook(file));
+    const size = tokens.find(({ token }) => token.id === 'size')!.token;
+    assert.equal(size.modes.light.css, '8px');
+    assert.equal(size.modes.dark.css, '16px');
+    assert.equal(tokens.find(({ token }) => token.id === 'a')!.token.modes.dark.css, '2');
+    assert.deepEqual((await runImport(file, css)).connected, { source: false, themes: [] });
+    assert.equal(readFileSync(file, 'utf8'), saved);
+  });
+
+  for (const pattern of ['./design/themes/dark.json', 'design/themes/*.json']) {
+    it(`recognizes planned files already connected by ${pattern}`, async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': {
+          source: ['base.json', './design/space.json'],
+          themes: { dark: ['dark.json', pattern] },
+        },
+        'base.json': {},
+        'dark.json': {},
+      });
+      const file = join(dir, 'tokenbook.config.json');
+      const before = readFileSync(file, 'utf8');
+      assert.deepEqual((await runImport(file, css)).connected, { source: false, themes: [] });
+      assert.equal(readFileSync(file, 'utf8'), before);
+    });
+  }
+
+  for (const scope of ['source', 'themes.light']) {
+    it(`rejects dark overrides also matched by ${scope} until excluded`, async () => {
+      const settings = {
+        source: ['base.json'],
+        themes: { light: ['light.json'], dark: ['dark.json'] },
+      };
+      const patterns = scope === 'source' ? settings.source : settings.themes.light;
+      patterns.push(scope === 'source' ? 'design/**/*.json' : 'design/themes/*.json');
+      const project = {
+        'tokenbook.config.json': settings,
+        'base.json': { a: { $type: 'number', $value: 1 } },
+        'light.json': {},
+        'dark.json': {},
+      };
+      const dir = await fixture(project);
+      const file = join(dir, 'tokenbook.config.json');
+      const before = readFileSync(file, 'utf8');
+      const result = await runImport(file, css);
+      assert.ok(result.connectError?.includes('design/themes/dark.json'));
+      assert.ok(result.connectError?.includes(scope));
+      assert.deepEqual(result.written, []);
+      assert.equal(readFileSync(file, 'utf8'), before);
+      assert.equal(existsSync(join(dir, 'design')), false);
+      assert.equal(existsSync(join(dir, 'tokenbook-changes')), false);
+
+      const saved = await runImport(file, { ...css, connect: false });
+      assert.equal(saved.written?.length, 2);
+      const plan = planImport('css', [{ name: 'space', json: {}, text: css.files[0].text }]);
+      await assert.rejects(connectImport(file, plan, 'design'), /design\/themes\/dark\.json/);
+      assert.equal(readFileSync(file, 'utf8'), before);
+
+      patterns.push(scope === 'source' ? '!design/themes/**' : '!design/themes/dark.json');
+      const clean = join(await fixture(project), 'tokenbook.config.json');
+      const connected = await runImport(clean, css);
+      assert.deepEqual(connected.connected?.themes, ['dark']);
+      const size = modelTokens(await loadTokenbook(clean)).find(
+        ({ token }) => token.id === 'size'
+      )!;
+      assert.equal(size.token.modes.light.css, '8px');
+      assert.equal(size.token.modes.dark.css, '16px');
+    });
+  }
+
+  for (const excluded of ['design/space.json', 'design/themes/dark.json']) {
+    it(`rejects excluded ${excluded} before writing the config, tokens or history`, async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': {
+          source: ['base.json', `!${excluded}`],
+          themes: { dark: ['dark.json', `!${excluded}`] },
+        },
+        'base.json': {},
+        'dark.json': {},
+      });
+      const file = join(dir, 'tokenbook.config.json');
+      const before = readFileSync(file, 'utf8');
+      const result = await runImport(file, css);
+      assert.ok(result.connectError?.includes(excluded));
+      assert.deepEqual(result.written, []);
+      assert.equal(readFileSync(file, 'utf8'), before);
+      assert.equal(existsSync(join(dir, 'design')), false);
+      assert.equal(existsSync(join(dir, 'tokenbook-changes')), false);
+    });
+  }
+
+  it('connects separately saved Figma modes to existing themes without duplicating globs', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        source: ['base.json'],
+        themes: { light: ['light.json', 'design/themes/light*.json'], dark: ['dark.json'] },
+      },
+      'base.json': {},
+      'light.json': {},
+      'dark.json': {},
+    });
+    const file = join(dir, 'tokenbook.config.json');
+    const before = readFileSync(file, 'utf8');
+    const result = await runImport(file, {
+      format: 'figma-variables',
+      from: 'files',
+      files: [{ name: 'variables.json', text: JSON.stringify(variables) }],
+      out: 'design',
+      write: true,
+      connect: false,
+    });
+    assert.equal(result.connected, undefined);
+    assert.equal(readFileSync(file, 'utf8'), before);
+    const plan = planImport('figma-variables', [{ name: 'variables', json: variables }]);
+    const added = await connectImport(file, plan, 'design');
+    assert.deepEqual(added, { source: true, themes: ['dark'] });
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).themes, {
+      light: ['light.json', 'design/themes/light*.json'],
+      dark: ['dark.json', 'design/themes/dark.json'],
+    });
+    assert.deepEqual(await connectImport(file, plan, 'design'), { source: false, themes: [] });
   });
 
   it('adds Figma modes to themes and leaves the config alone if the site would not build', async () => {

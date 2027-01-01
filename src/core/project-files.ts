@@ -181,10 +181,33 @@ export async function projectTokenFiles(
     );
   return {
     resolveTokenFiles,
+    resolveRuleFiles: (config: ResolvedConfig) => ruleFiles(config, fs),
     futureContents,
     readTokenFile,
     sources,
     targetFor,
+    async assertOutputs(config: ResolvedConfig, configFile?: string) {
+      const inputs = (
+        await Promise.all([
+          sources(config).then((lists) => lists.flat()),
+          ruleFiles(config).then((rules) => [...rules.values()]),
+          pageFiles(config),
+          changelogFiles(config),
+          [
+            configFile,
+            ...[config.brand?.logo, config.brand?.logoDark]
+              .map((file) => file?.trim())
+              .filter((file) => file && !/^(?:https?:\/\/|data:image\/)/.test(file)),
+            ...Object.values(config.translations ?? {}),
+          ].flatMap((file) => (file ? [resolve(config.rootDir, file)] : [])),
+        ])
+      ).flat();
+      for (const file of new Set(inputs)) {
+        if (future.has(await targetFor(file))) {
+          throw new Error(`The output would overwrite or become a project input: ${file}`);
+        }
+      }
+    },
     async verify(config: ResolvedConfig, published: boolean) {
       const current = published ? undefined : await projectTokenFiles(changes);
       if (current) {
@@ -376,30 +399,10 @@ export async function commitProjectFiles(
     const { config, configFile, configChange } = protect;
     // Конфиг уже проверен на совпадение с выходными файлами при подготовке записи.
     const outputs = staged.filter((entry) => entry.change !== configChange);
-    const outputTargets = new Set(outputs.map((entry) => entry.record.target));
     const projected = await projectTokenFiles(
       outputs.map(({ change }) => ({ ...change, after: change.after === null ? null : '' }))
     );
-    const inputs = (
-      await Promise.all([
-        projected.sources(config).then((lists) => lists.flat()),
-        ruleFiles(config).then((rules) => [...rules.values()]),
-        pageFiles(config),
-        changelogFiles(config),
-        [
-          configFile,
-          ...[config.brand?.logo, config.brand?.logoDark]
-            .map((file) => file?.trim())
-            .filter((file) => file && !/^(?:https?:\/\/|data:image\/)/.test(file)),
-          ...Object.values(config.translations ?? {}),
-        ].flatMap((file) => (file ? [resolve(config.rootDir, file)] : [])),
-      ])
-    ).flat();
-    for (const file of new Set(inputs)) {
-      if (outputTargets.has(await projected.targetFor(file))) {
-        throw new Error(`The output would overwrite or become a project input: ${file}`);
-      }
-    }
+    await projected.assertOutputs(config, configFile);
   }
 
   try {

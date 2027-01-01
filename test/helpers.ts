@@ -58,7 +58,7 @@ export const cli = (...args: string[]) =>
 export async function startTokenbook(
   t: TestContext,
   cwd: string,
-  command: 'dev' | 'start',
+  command: 'dev' | 'start' | 'mcp',
   ...args: string[]
 ) {
   const probe = createServer().listen(0, '127.0.0.1');
@@ -68,7 +68,7 @@ export async function startTokenbook(
     probe.close((error) => (error ? reject(error) : done()))
   );
   const origin = `http://127.0.0.1:${port}`;
-  const ready = command === 'dev' ? /\bReady in\b/ : /\[tokenbook\] Site: http:\/\//;
+  const ready = command === 'dev' ? /\bReady in\b/ : /\[tokenbook\] (?:Site|MCP): http:\/\//;
   const child = spawn(
     process.execPath,
     [resolve('bin/tokenbook.mjs'), command, '--port', String(port), ...args],

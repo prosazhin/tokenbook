@@ -176,7 +176,7 @@ export function formatDiffMarkdown(diff: TokenDiff, level = 1): string {
   const lines = [
     `${heading} ${title}${diff.date ? ` (${diff.date})` : ''}`,
     '',
-    `${diff.added.length} added, ${diff.removed.length} removed, ${diff.changed.length} changed · ${diff.from.count} → ${diff.to.count} tokens`,
+    `${diff.added.length} added, ${diff.removed.length} removed, ${diff.changed.length} changed, ${diff.from.count} → ${diff.to.count} tokens`,
   ];
   if (diff.added.length + diff.removed.length + diff.changed.length === 0) {
     lines.push('', 'No changes.');

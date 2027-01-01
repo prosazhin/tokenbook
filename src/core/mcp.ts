@@ -1,7 +1,4 @@
-// ─── MCP-сервер ──────────────────────────────────────────────────────────────
-// Токены для ИИ-агентов по запросу: разделы и списки токенов, поиск, правила, аудит, контраст пары, цепочка ссылок.
-// Протокол — JSON-RPC 2.0 поверх stdio, по сообщению в строке; без зависимостей.
-
+import { impactPage, impactTool, readImpact } from './mcp-impact.ts';
 import { AUDIT_CHECKS, AUDIT_TITLES, auditEntries, auditFindings, auditTokens } from './audit.ts';
 import { nearestByValue } from './nearest.ts';
 import { contrastRatio, wcag } from './contrast.ts';
@@ -417,7 +414,8 @@ function callTool(model: TokenbookModel, name: string, args: Args): unknown {
  */
 export async function handleMcpMessage(
   getModel: () => Promise<TokenbookModel>,
-  message: { id?: string | number | null; method?: string; params?: Args }
+  message: { id?: string | number | null; method?: string; params?: Args },
+  localImpact?: (model: TokenbookModel) => ReturnType<typeof readImpact>
 ): Promise<object | null> {
   const { id, method, params } = message;
   if (id === undefined) return null;
@@ -437,8 +435,9 @@ export async function handleMcpMessage(
   }
   if (method === 'ping') return reply({});
   if (method === 'tools/list') {
-    const { mcpTools } = await getModel();
-    return reply({ tools: TOOLS.filter((tool) => mcpTools[tool.name as McpToolId] !== false) });
+    const { mcpTools, publish } = await getModel();
+    const available = localImpact && publish.changelog ? [...TOOLS, impactTool] : TOOLS;
+    return reply({ tools: available.filter((tool) => mcpTools[tool.name as McpToolId] !== false) });
   }
   if (method === 'tools/call') {
     try {
@@ -447,7 +446,17 @@ export async function handleMcpMessage(
       if (model.mcpTools[tool as McpToolId] === false) {
         throw new Error(`The tool ${tool} is switched off in the config (mcpTools)`);
       }
-      const result = callTool(publishedModel(model), tool, (params?.arguments ?? {}) as Args);
+      const args = params?.arguments ?? {};
+      if (!isObject(args)) throw new Error('Expected an object of tool arguments.');
+      const current = publishedModel(model);
+      const result =
+        tool === 'get_impact' && localImpact && model.publish.changelog
+          ? await impactPage(
+              args,
+              () => localImpact(current),
+              model.publish.audit && model.mcpTools.get_audit !== false
+            )
+          : callTool(current, tool, args);
       return reply({ content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
     } catch (error) {
       return reply({
@@ -465,13 +474,20 @@ export async function handleMcpMessage(
  */
 export async function handleMcpHttp(
   getModel: () => Promise<TokenbookModel>,
-  body: unknown
+  body: unknown,
+  local?: { config: string; host?: string | null; origin?: string | null }
 ): Promise<{ status: number; body?: object | object[] }> {
   const messages = Array.isArray(body) ? body : [body];
   const invalid = { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
   if (messages.length === 0) return { status: 400, body: invalid };
   const replies: object[] = [];
   let model: Promise<TokenbookModel> | undefined;
+  // Git доступен только локальному клиенту. Адрес проекта задаёт сервер.
+  let impact: ReturnType<typeof readImpact> | undefined;
+  const localImpact =
+    local && !local.origin && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(local.host ?? '')
+      ? (current: TokenbookModel) => (impact ??= readImpact(local.config, current))
+      : undefined;
   for (const message of messages) {
     if (
       !isObject(message) ||
@@ -487,7 +503,8 @@ export async function handleMcpHttp(
     }
     const reply = await handleMcpMessage(
       () => (model ??= getModel()),
-      message as Parameters<typeof handleMcpMessage>[1]
+      message as Parameters<typeof handleMcpMessage>[1],
+      localImpact
     ).catch((error: Error) => ({
       jsonrpc: '2.0',
       id: message.id ?? null,

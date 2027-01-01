@@ -71,7 +71,7 @@ export const GENERATE_FILES: Record<GenerateFormat, string> = {
 };
 
 /** Переменная темы Tailwind v4 для токена или `null`, если у токена нет своего пространства имён (`--color-*`, `--radius-*`…). */
-const tailwindVar = (token: TokenModel) => {
+export const tailwindVar = (token: Pick<TokenModel, 'path' | 'type'>) => {
   const top = token.path[0].toLowerCase();
   const rest = (token.path.length > 1 ? token.path.slice(1) : token.path).join('-');
   switch (token.type) {
@@ -92,6 +92,16 @@ const tailwindVar = (token: TokenModel) => {
   }
 };
 
+export class TailwindConflictError extends Error {
+  constructor(variable: string, first: string, second: string, locale: string) {
+    super(
+      locale === 'ru'
+        ? `Токены ${first} и ${second} задают одну переменную Tailwind ${variable}. Переименуйте один из токенов.`
+        : `Tokens ${first} and ${second} share the Tailwind variable ${variable}. Rename one of the tokens.`
+    );
+  }
+}
+
 /**
  * Тема Tailwind v4: `@theme` со значениями основной темы. Если имя в Tailwind совпадает
  * с CSS-переменной токена (`color.primary.300` → `--color-primary-300`), остальные темы переопределяют
@@ -100,15 +110,23 @@ const tailwindVar = (token: TokenModel) => {
  * утилита получает `var(--palette-blue-500)` и тоже следует теме.
  */
 const tailwindTheme = (model: TokenbookModel) => {
-  const tokens = modelTokens(model).map(({ token }) => token);
+  // В редакторе модель содержит и скрытые разделы, которых нет в файле на диске.
+  const tokens = modelTokens({
+    ...model,
+    sections: model.sections.filter((section) => !section.hidden),
+  });
   const mode = model.modes[0] ?? 'default';
   const themed = model.modes.length > 1;
   const own: string[] = [];
   const linked: string[] = [];
-  for (const token of tokens) {
+  const owners = new Map<string, string>();
+  for (const { token } of tokens) {
     const name = tailwindVar(token);
     const value = token.modes[mode]?.css;
     if (!name || !value) continue;
+    const owner = owners.get(name);
+    if (owner !== undefined) throw new TailwindConflictError(name, owner, token.id, model.locale);
+    owners.set(name, token.id);
     if (themed && name !== token.cssVar) linked.push(`  ${name}: var(${token.cssVar});`);
     else own.push(`  ${name}: ${value};`);
   }

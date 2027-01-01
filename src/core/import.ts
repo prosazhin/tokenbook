@@ -4,6 +4,7 @@
 import { access, lstat, readFile } from 'node:fs/promises';
 import { constants, existsSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { convertPathToPattern } from 'tinyglobby';
 import { environment } from './env.ts';
 import { CHANGELOG_DIR } from './changelog.ts';
 import { changelogChange } from './changelog-write.ts';
@@ -14,7 +15,14 @@ import { fromCss } from './import-css.ts';
 import { formatJson } from './json-edit.ts';
 import { isObject, type Json } from './json.ts';
 import { buildModel } from './load.ts';
-import { loadConfig, tokenSourceFiles } from './token-sources.ts';
+import { normalizeTokens } from './normalize.ts';
+import { flatten } from './token-document.ts';
+import {
+  DEFAULT_MODE,
+  loadConfig,
+  tokenSourceFiles,
+  type ResolveTokenFiles,
+} from './token-sources.ts';
 import {
   projectTokenFiles,
   physicalDirectory,
@@ -22,9 +30,11 @@ import {
   planProjectChange,
   snapshotProjectFile,
   verifyProjectFile,
+  type ProjectFileChange,
   type ProjectFileSnapshot,
 } from './project-files.ts';
 import { insideRoot, outside } from './project-paths.ts';
+import { fingerprint } from './project-recovery.ts';
 import { recoverProject, withProjectLock } from './project-lock.ts';
 import { configFile } from './settings.ts';
 import { fromTokensStudio } from './tokens-studio.ts';
@@ -44,8 +54,10 @@ export interface ImportPart {
 export interface ImportPlan {
   /** Путь относительно папки результата → дерево токенов. */
   outputs: Record<string, Json>;
-  /** Темы, которые получились из режимов Figma (файлы в `themes/`). */
+  /** Темы, которые получились из режимов Figma и CSS (файлы в `themes/`). */
   themes: string[];
+  /** В CSS есть базовые значения помимо файлов тем. */
+  cssRoot?: boolean;
   warnings: string[];
 }
 
@@ -53,21 +65,15 @@ export interface ImportPlan {
 const fileName = (name: string) =>
   name.replace(/[\\/:*?"<>|]+/g, '-').replace(/^\.+/, '') || 'tokens';
 
-/** Токенов в дереве: узлы со `$value`. */
-export const countTokens = (tree: Json): number =>
-  Object.entries(tree).reduce(
-    (sum, [key, value]) =>
-      (key.startsWith('$') && key !== '$root') || !isObject(value)
-        ? sum
-        : sum + ('$value' in value ? 1 : countTokens(value)),
-    0
-  );
+/** Определения одного файла до раскрытия наследования и ссылок. */
+export const countTokens = (tree: Json): number => flatten(normalizeTokens(tree)).size;
 
 /** Переводит вход в файлы токенов; ничего не пишет. */
 export function planImport(format: ImportFormat, parts: ImportPart[]): ImportPlan {
   const outputs: Record<string, Json> = {};
   const warnings: string[] = [];
   const themes: string[] = [];
+  let cssRoot = false;
   const addOutput = (path: string, tree: Json) => {
     if (Object.hasOwn(outputs, path)) {
       throw new Error(`Multiple inputs use the same output file: ${path}. Rename one and retry.`);
@@ -82,6 +88,7 @@ export function planImport(format: ImportFormat, parts: ImportPart[]): ImportPla
     for (const [index, base] of result.bases.entries()) {
       if (countTokens(base) > 0) addOutput(files[index].path, base);
     }
+    cssRoot = Object.keys(outputs).length > 0;
     for (const [name, tree] of Object.entries(result.themes)) {
       const theme = fileName(name);
       addOutput(`themes/${theme}.json`, tree);
@@ -130,7 +137,12 @@ export function planImport(format: ImportFormat, parts: ImportPart[]): ImportPla
       warnings.push(...result.warnings);
     }
   }
-  return { outputs, themes, warnings: [...new Set(warnings)] };
+  return {
+    outputs,
+    themes,
+    warnings: [...new Set(warnings)],
+    ...(cssRoot && themes.length ? { cssRoot } : {}),
+  };
 }
 
 /** Файлы плана с пометкой, есть ли они уже в папке результата. */
@@ -195,17 +207,54 @@ export async function writeImport(
   return { written, skipped };
 }
 
+/** Мастер проверяет импорт до создания проекта. Повторный init возможен после ошибки. */
+export async function initImport(file: string, text: string, plan: ImportPlan) {
+  if (!Object.values(plan.outputs).some((tree) => countTokens(tree) > 0))
+    throw new Error(
+      plan.warnings.join('; ') || 'No tokens found. Check the export and run init again.'
+    );
+  const root = dirname(file);
+  return withProjectLock(root, async () => {
+    const target = join(root, 'tokens');
+    const checkedTarget = await physicalDirectory(target);
+    const path = relative(await physicalDirectory(root), checkedTarget);
+    if (!path || outside(path)) throw new Error('The tokens folder must be inside the project');
+    const config = await loadConfig(file, root, async () => text);
+    return applyImport(plan, target, config, undefined, {
+      record: true,
+      checkedTarget,
+      initial: { file, text },
+    });
+  });
+}
+
 async function applyImport(
   plan: ImportPlan,
   target: string,
   config?: ResolvedConfig,
   snapshot?: ImportConfigFile,
   {
+    initial,
     outputLocked = false,
-    before,
+    record = false,
     checkedTarget,
-  }: { outputLocked?: boolean; before?: TokenbookModel | Error | null; checkedTarget?: string } = {}
-): Promise<{ written: string[]; skipped: string[]; changelogError?: string }> {
+    connect,
+  }: {
+    initial?: { file: string; text: string };
+    outputLocked?: boolean;
+    record?: boolean;
+    checkedTarget?: string;
+    connect?: string;
+  } = {}
+) {
+  let before: TokenbookModel | Error | null = null;
+  if (record && config) {
+    const previous = config;
+    const modelOptions = { preview: true, skipChangelog: true };
+    before = await tokenSourceFiles(previous.source, previous.rootDir)
+      .then((files) => (files.length > 0 ? buildModel(previous, modelOptions) : null))
+      .catch((error: Error) => error);
+  }
   const written: string[] = [];
   const skipped: string[] = [];
   const root = resolve(target);
@@ -234,11 +283,39 @@ async function applyImport(
   let model: TokenbookModel | undefined;
   let verify: ((published: boolean) => Promise<void>) | undefined;
   const changes = [...pending].map(([file, entry]) => ({ file, before: null, ...entry }));
-  const connection =
-    snapshot?.after === undefined ? undefined : { ...snapshot, after: snapshot.after };
-  if (!changes.length && !connection) return { written, skipped };
+  let connected: ImportResult['connected'];
+  const projected = await projectTokenFiles(changes);
+  let connection: ProjectFileChange | undefined;
+  if (initial) {
+    if (skipped.length)
+      throw new Error(
+        `The import would overwrite ${skipped[0]}. Rename the input or choose another folder.`
+      );
+    const rootDir = dirname(initial.file);
+    const raw = JSON.parse(initial.text) as Json;
+    await connectImportConfig(raw, plan, 'tokens', rootDir, projected.resolveTokenFiles);
+    const after = formatJson(raw, { expand: true }) + '\n';
+    config = await loadConfig(initial.file, rootDir, async () => after);
+    connection = {
+      file: initial.file,
+      target: join(await physicalDirectory(rootDir), basename(initial.file)),
+      after,
+      before: null,
+    };
+  } else if (connect !== undefined) {
+    if (!snapshot) throw new Error('The config is not a file: settings are read-only');
+    const raw = JSON.parse(snapshot.before) as Json;
+    const rootDir = dirname(snapshot.file);
+    connected = await connectImportConfig(raw, plan, connect, rootDir, projected.resolveTokenFiles);
+    if (connected.source || connected.themes.length) {
+      const after = `${formatJson(raw, { expand: true })}\n`;
+      snapshot = { ...snapshot, after };
+      config = await loadConfig(snapshot.file, rootDir, async () => after);
+    }
+  }
+  if (snapshot?.after !== undefined) connection = { ...snapshot, after: snapshot.after };
+  if (!changes.length && !connection) return { written, skipped, connected };
   if (config) {
-    const projected = await projectTokenFiles(changes);
     const sources = await projected.sources(config);
     if (
       connection ||
@@ -287,6 +364,8 @@ async function applyImport(
   return {
     written,
     skipped,
+    connected,
+    ...(model ? { catalogCount: model.count } : {}),
     ...(model && before instanceof Error ? { changelogError: before.message } : {}),
   };
 }
@@ -317,7 +396,7 @@ export function importTarget(rootDir: string, out: string): string {
 }
 
 /**
- * Подключает результат к конфигу: добавляет `<папка>/*.json` в `source` и режимы Figma в `themes`.
+ * Подключает результат к конфигу: добавляет `<папка>/*.json` в `source` и файлы тем в `themes`.
  * Конфиг сначала проверяется сборкой модели — при ошибке файл остаётся как был.
  */
 export async function connectImport(
@@ -330,11 +409,17 @@ export async function connectImport(
   return withProjectLock(dirname(file), async () => {
     const snapshot = await snapshotProjectFile(file);
     const raw = JSON.parse(snapshot.before) as Json;
-    const added = connectImportConfig(raw, plan, out);
+    const projected = await projectTokenFiles([]);
+    const added = await connectImportConfig(
+      raw,
+      plan,
+      out,
+      dirname(file),
+      projected.resolveTokenFiles
+    );
     if (!added.source && added.themes.length === 0) return added;
     const after = formatJson(raw, { expand: true }) + '\n';
     const config = await loadConfig(file, cwd, async () => after);
-    const projected = await projectTokenFiles([]);
     await buildModel(config, {
       preview: true,
       skipChangelog: true,
@@ -355,22 +440,86 @@ export async function connectImport(
   });
 }
 
-function connectImportConfig(raw: Json, plan: ImportPlan, out: string) {
+async function connectImportConfig(
+  raw: Json,
+  plan: ImportPlan,
+  out: string,
+  rootDir: string,
+  resolveFiles: ResolveTokenFiles
+) {
   const folder = out.trim().replace(/\/+$/, '') || 'tokens';
-  const pattern = `${folder}/*.json`;
+  const pattern = `${convertPathToPattern(folder)}/*.json`;
   const sources = Array.isArray(raw.source) ? (raw.source as string[]) : [];
   const added = { source: false, themes: [] as string[] };
-  if (!sources.includes(pattern)) {
+  const base = Object.keys(plan.outputs)
+    .filter((path) => !path.startsWith('themes/'))
+    .map((path) => resolve(rootDir, folder, path));
+  const current = await resolveFiles(sources, rootDir);
+  const missing = base.filter((file) => !current.includes(file));
+  if (!sources.includes(pattern) && (!base.length || missing.length)) {
     raw.source = [...sources, pattern];
     added.source = true;
   }
+  if (missing.length) {
+    const connected = await resolveFiles(raw.source as string[], rootDir);
+    // connectImport также позволяет подключить пустую папку до первой записи.
+    const available = await resolveFiles([pattern], rootDir);
+    const excluded = missing.find((file) => available.includes(file) && !connected.includes(file));
+    if (excluded) {
+      throw new Error(
+        raw.locale === 'ru'
+          ? `Не удалось подключить ${relative(rootDir, excluded)}. Проверьте исключения в source.`
+          : `Cannot connect ${relative(rootDir, excluded)}. Check the exclusions in source.`
+      );
+    }
+  }
   const themes = isObject(raw.themes) ? (raw.themes as Record<string, string[]>) : {};
-  added.themes = [...new Set(plan.themes)].filter((name) => !Object.hasOwn(themes, name));
-  if (added.themes.length > 0) {
-    raw.themes = {
-      ...themes,
-      ...Object.fromEntries(added.themes.map((name) => [name, [`${folder}/themes/${name}.json`]])),
-    };
+  if (!plan.themes.length) return added;
+  const additions: [string, string[]][] = [];
+  // Первая тема задаёт :root. Оставляем её без переопределений.
+  if (plan.cssRoot && !Object.keys(themes).length) {
+    let name = DEFAULT_MODE;
+    while (plan.themes.includes(name)) name += '-base';
+    additions.push([name, []]);
+    added.themes.push(name);
+  }
+  const overrides = new Map<string, string>();
+  for (const name of new Set(plan.themes)) {
+    const path = `${folder}/themes/${name}.json`;
+    const file = resolve(rootDir, path);
+    overrides.set(file, name);
+    const patterns = Object.hasOwn(themes, name) ? themes[name] : [];
+    if (!Array.isArray(patterns)) throw new Error(`Expected a list of files in themes.${name}`);
+    if ((await resolveFiles(patterns, rootDir)).includes(file)) continue;
+    const next = [...patterns, convertPathToPattern(path)];
+    if (!(await resolveFiles(next, rootDir)).includes(file)) {
+      throw new Error(
+        raw.locale === 'ru'
+          ? `Не удалось подключить ${path}. Проверьте файл и исключения в themes.${name}.`
+          : `Cannot connect ${path}. Check the file and exclusions in themes.${name}.`
+      );
+    }
+    additions.push([name, next]);
+    added.themes.push(name);
+  }
+  if (additions.length) raw.themes = { ...themes, ...Object.fromEntries(additions) };
+
+  // Широкий шаблон может применить файл темы к базе или к другой теме.
+  for (const [mode, patterns] of [
+    [null, raw.source as string[]] as const,
+    ...Object.entries(themes),
+  ]) {
+    for (const file of await resolveFiles(patterns, rootDir)) {
+      const owner = overrides.get(file);
+      if (owner === undefined || mode === owner) continue;
+      const scope = mode === null ? 'source' : `themes.${mode}`;
+      const path = relative(rootDir, file);
+      throw new Error(
+        raw.locale === 'ru'
+          ? `Файл ${path} относится к теме ${owner}. Исключите его из ${scope} и повторите импорт.`
+          : `The file ${path} belongs to the ${owner} theme. Exclude it from ${scope} and import again.`
+      );
+    }
   }
   return added;
 }
@@ -503,6 +652,8 @@ export interface ImportRequest {
 }
 
 export interface ImportResult {
+  /** Отпечаток источника, папки и содержимого запланированных файлов. */
+  planId?: string;
   files: { path: string; tokens: number; exists: boolean }[];
   warnings: string[];
   themes: string[];
@@ -510,6 +661,8 @@ export interface ImportResult {
   written?: string[];
   skipped?: string[];
   connected?: { source: boolean; themes: string[] };
+  /** Размер каталога после записи в источники проекта. Для отдельной папки отсутствует. */
+  catalogCount?: number;
   /** Ошибка подключения: импорт не сохранён. */
   connectError?: string;
   /** Файлы импорта сохранены, но запись журнала создать не удалось. */
@@ -573,6 +726,7 @@ export async function runImport(
     );
   }
   const result: ImportResult = {
+    planId: fingerprint(JSON.stringify([request.from, request.format, out, plan.outputs])),
     files: planFiles(plan, target),
     warnings: plan.warnings,
     themes: plan.themes,
@@ -582,38 +736,25 @@ export async function runImport(
   return withProjectLock(rootDir, async () => {
     const { config, snapshot } = await loadImportConfig(source, cwd);
     result.files = planFiles(plan, target);
-    const modelOptions = { preview: true, skipChangelog: true };
-    const before = await tokenSourceFiles(config.source, config.rootDir)
-      .then((files) => (files.length > 0 ? buildModel(config, modelOptions) : null))
-      .catch((error: Error) => error);
     let applied: Awaited<ReturnType<typeof applyImport>>;
     if (request.connect) {
       try {
-        if (!snapshot) throw new Error('The config is not a file: settings are read-only');
-        const raw = JSON.parse(snapshot.before) as Json;
-        const added = connectImportConfig(raw, plan, out);
-        const after =
-          added.source || added.themes.length > 0
-            ? `${formatJson(raw, { expand: true })}\n`
-            : undefined;
-        const next = await loadConfig(raw as unknown as TokenbookConfig, config.rootDir);
-        applied = await applyImport(
-          plan,
-          target,
-          next,
-          { ...snapshot, after },
-          { before, checkedTarget }
-        );
-        result.connected = added;
+        applied = await applyImport(plan, target, config, snapshot, {
+          record: true,
+          checkedTarget,
+          connect: out,
+        });
+        result.connected = applied.connected;
       } catch (error) {
         return { ...result, written: [], skipped: [], connectError: (error as Error).message };
       }
     } else {
-      applied = await applyImport(plan, target, config, snapshot, { before, checkedTarget });
+      applied = await applyImport(plan, target, config, snapshot, { record: true, checkedTarget });
     }
     const { written, skipped, changelogError } = applied;
     result.written = written.map((file) => relative(rootDir, file));
     result.skipped = skipped.map((file) => relative(rootDir, file));
+    if (applied.catalogCount !== undefined) result.catalogCount = applied.catalogCount;
     if (changelogError !== undefined) result.changelogError = changelogError;
     return result;
   });

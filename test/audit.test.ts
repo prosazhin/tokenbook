@@ -1,3 +1,4 @@
+import { scanUsage, formatUsageReport } from '../src/core/scan.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
@@ -7,6 +8,9 @@ import {
   auditScore,
   auditFails,
   auditTokens,
+  tokenFindings,
+  systemNotes,
+  auditFindings,
   formatAuditReport,
   CVD_HARD,
   GRID_STEP,
@@ -287,7 +291,7 @@ describe('audit checks', async () => {
     // В балл входят только проверки с понятным «прошло / не прошло».
     assert.deepEqual(Object.keys(score.parts).sort(), ['cvd', 'grid', 'nonText', 'scale', 'text']);
     for (const value of Object.values(score.parts)) assert.ok(value >= 0 && value <= 1);
-    assert.match(formatAuditReport(model, audit), /^Score \d+\/100 · /m);
+    assert.match(formatAuditReport(model, audit), /^Score \d+\/100, /m);
   });
 
   it('lists only checks that have data, in order', () => {
@@ -318,7 +322,7 @@ describe('audit report', () => {
     assert.match(report, /^✖ Text contrast/m);
     assert.match(report, /✖ color\.border\.input {2}1\.\d\d:1/);
     assert.match(report, /⚠ color\.border\.default {2}1\.\d\d:1/);
-    assert.match(report, /\d+ failing, \d+ to review · 8 checks$/);
+    assert.match(report, /\d+ failing, \d+ to review, 8 checks$/);
     assert.equal(auditFails(model, audit), true);
   });
 
@@ -358,4 +362,179 @@ describe('usage check without setup', () => {
     const off = await resolvedConfig(files, { audit: { usage: false } });
     assert.ok(!auditCheckIds(await buildModel(off, { preview: true })).includes('usage'));
   });
+});
+
+it('links the weakest contrast and independent palette, scale, size and grid findings to the affected tiles', async () => {
+  const model = await modelFrom(FILES, {
+    contrast: [
+      ...CONTRAST,
+      { text: 'color.text.primary', background: 'color.gray.400' },
+      { text: 'color.text.primary', background: 'color.gray.500' },
+    ],
+  });
+  const audit = auditTokens(model);
+  const items = tokenFindings(audit, model);
+  assert.deepEqual(
+    items['color.text.primary'].filter((f) => f.kind === 'text'),
+    [{ check: 'text', kind: 'text', level: 'warning', value: 1, with: ['color.gray.500'] }]
+  );
+  assert.ok(items['color.blue.300'].some((f) => f.kind === 'scale' && f.level === 'info'));
+  assert.ok(
+    items['color.red.100'].some((f) => f.kind === 'duplicate' && f.with?.includes('color.gray.100'))
+  );
+  assert.ok(items['color.status.danger'].some((f) => f.kind === 'cvd'));
+  assert.ok(items['color.border.input'].some((f) => f.kind === 'nonText'));
+  assert.ok(items['font.size.small'].some((f) => f.kind === 'smallText' && f.value === 11));
+  assert.ok(items['space.4'].some((f) => f.kind === 'offGrid' && f.level === 'info'));
+  assert.ok(items['space.1'].some((f) => f.kind === 'offGrid' && f.level === 'ok'));
+  assert.match(formatAuditReport(model, audit, 1), /… \d+ more/);
+  assert.equal(auditCheckIds(model), auditCheckIds(model));
+});
+
+it('flags shared shadows, thin focus and unchanged semantic colors while respecting shared disabled states', async () => {
+  const model = await modelFrom(
+    {
+      'tokens/base.json': {
+        color: {
+          $type: 'color',
+          text: {
+            default: { $value: gray(0) },
+            weak: { $value: gray(0.3) },
+            link: { $value: gray(0.4) },
+            inverse: { $value: gray(1) },
+            muted: { $value: gray(0.5) },
+            faint: { $value: gray(0.6) },
+            hidden: { $value: srgb(0, 0, 0, 0) },
+          },
+        },
+        button: {
+          $type: 'color',
+          bg: { hover: { $value: gray(0.2) }, rest: { $value: gray(0.3) } },
+          disabled: { $value: gray(0.8) },
+        },
+        focus: { $type: 'dimension', width: { $value: px(1) }, offset: { $value: px(1) } },
+        shadow: {
+          $type: 'shadow',
+          $value: { color: gray(0), offsetX: px(1), offsetY: px(2), blur: px(3), spread: px(0) },
+        },
+        duration: { $type: 'duration', $value: { value: 200, unit: 'ms' } },
+      },
+      'dark.json': {
+        color: {
+          text: {
+            weak: { $value: gray(0.8) },
+            link: { $value: gray(0.75) },
+            muted: { $value: gray(0.73) },
+            faint: { $value: gray(0.72) },
+          },
+        },
+      },
+    },
+    { themes: { light: [], dark: ['dark.json'] } }
+  );
+  const audit = auditTokens(model);
+  assert.ok(audit.system);
+  assert.deepEqual(audit.system.themes, ['color.text.default']);
+  assert.deepEqual(audit.system.states, [
+    { id: 'button.bg.*', has: ['hover', 'rest'], missing: ['pressed'] },
+  ]);
+  assert.equal(systemNotes(audit.system), 5);
+  const items = tokenFindings(audit, model);
+  for (const [id, kind] of [
+    ['focus.width', 'thinFocus'],
+    ['shadow', 'darkShadow'],
+    ['button.bg.hover', 'states'],
+    ['button.bg.rest', 'states'],
+    ['color.text.default', 'sameTheme'],
+  ]) {
+    assert.ok(
+      items[id]?.some((f) => f.kind === kind),
+      id
+    );
+  }
+  assert.equal(items['button.bg'], undefined);
+  assert.equal(items['focus.offset'], undefined);
+  assert.equal(auditFindings('system', audit, model).length, 5);
+  const disabled = {
+    ...model,
+    audit: {
+      ...model.audit,
+      text: false,
+      apca: false,
+      nonText: false,
+      system: false,
+      grid: false,
+      scale: false,
+      graph: false,
+      cvd: false,
+      usage: false,
+    },
+  };
+  const empty = auditTokens(disabled);
+  assert.deepEqual(tokenFindings(empty, disabled), {});
+  for (const id of [
+    'system',
+    'usage',
+    'text',
+    'scale',
+    'cvd',
+    'nonText',
+    'grid',
+    'graph',
+    'apca',
+  ] as const)
+    assert.deepEqual(auditFindings(id, empty, disabled), []);
+});
+
+it('reports tight paragraphs and separates actionable usage findings from unmatched literals', async () => {
+  const config = await resolvedConfig({
+    'tokens/base.json': {
+      font: {
+        size: {
+          $type: 'dimension',
+          small: { $value: px(14) },
+          medium: { $value: px(16) },
+          large: { $value: px(20) },
+        },
+      },
+      paragraph: {
+        $type: 'typography',
+        $value: {
+          fontFamily: 'Inter',
+          fontSize: px(16),
+          lineHeight: 1.1,
+          fontWeight: 400,
+          letterSpacing: px(0),
+        },
+      },
+      space: {
+        $type: 'dimension',
+        old: { $value: px(8), $deprecated: true },
+        other: { $value: px(4), $deprecated: true },
+      },
+      motion: { $type: 'duration', $value: { value: 250, unit: 'ms' } },
+    },
+    'src/a.css':
+      '// #123\n.a{margin:var(--space-old);padding:var(--space-other);color:#112233;gap:8px}',
+    'src/b.css': '.b{margin:var(--space-old)}',
+  });
+  const model = await buildModel(config);
+  const usage = await scanUsage(model, { cwd: config.rootDir, paths: ['src'] });
+  const report = formatUsageReport(usage);
+  assert.match(report, /space.old  in 2 files/);
+  assert.match(report, /space.other  in 1 file\n/);
+  assert.match(report, /8px  → space.old/);
+  assert.match(report, /src\/a.css:2  #112233\n/);
+  assert.match(formatUsageReport(usage, 1), /… \+1 more/);
+  const audit = auditTokens(model, usage);
+  assert.ok(audit.system);
+  assert.equal(systemNotes(audit.system), 1);
+  assert.ok(tokenFindings(audit, model).paragraph.some((f) => f.kind === 'tightLine'));
+  assert.match(auditFindings('grid', audit, model)[0].line, /line height 1.10/);
+  const lines = auditFindings('usage', audit, model);
+  assert.ok(lines.some((f) => f.tokens.length === 0 && f.line.includes('#112233')));
+  assert.ok(lines.some((f) => f.tokens.includes('space.old') && f.line.includes('8px')));
+  const empty = await scanUsage(model, { cwd: config.rootDir, paths: [] });
+  assert.doesNotMatch(formatUsageReport(empty), /Deprecated|Hardcoded/);
+  await assert.rejects(scanUsage(model, { cwd: config.rootDir, paths: ['missing'] }), /ENOENT/);
 });

@@ -167,6 +167,55 @@ describe('rules', () => {
     assert.match(model.rules.color, /color\.white/);
   });
 
+  for (const rules of [['rules/*.md', '!rules/space.sm.md'], []]) {
+    it(`rejects hidden rule writes with rules = ${JSON.stringify(rules)}`, async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['tokens.json'], rules },
+        'tokens.json': tokens,
+      });
+      const source = join(dir, 'tokenbook.config.json');
+      const original = await readRule(source, 'space.sm');
+      assert.equal(original.exists, false);
+      await assert.rejects(
+        writeRule(source, 'space.sm', 'Use 8px', undefined, original),
+        /rules.*space\.sm\.md/
+      );
+      assert.equal(existsSync(join(dir, 'rules')), false);
+
+      await fs.mkdir(join(dir, 'rules'));
+      await fs.writeFile(join(dir, original.file), 'Hidden content');
+      for (const expected of [await readRule(source, 'space.sm'), undefined]) {
+        await assert.rejects(
+          writeRule(source, 'space.sm', 'Replace', undefined, expected),
+          /rules.*space\.sm\.md/
+        );
+        await assert.rejects(
+          writeRule(source, 'space.sm', '', undefined, expected),
+          /rules.*space\.sm\.md/
+        );
+        assert.equal(read(dir, original.file), 'Hidden content');
+      }
+    });
+  }
+
+  for (const rules of [undefined, ['rules/*.md'], ['rules/*.MD']]) {
+    it(`creates and edits a visible rule with ${rules?.[0] ?? 'default settings'}`, async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': { source: ['tokens.json'], rules },
+        'tokens.json': tokens,
+      });
+      const source = join(dir, 'tokenbook.config.json');
+      const original = await readRule(source, 'space.4');
+      const created = await writeRule(source, 'space.4', 'First', undefined, original);
+      assert.equal(created.created, true);
+      const saved = await readRule(source, 'space.4');
+      assert.deepEqual(saved, { file: original.file, exists: true, content: 'First\n' });
+      const edited = await writeRule(source, 'space.4', 'Second', undefined, saved);
+      assert.equal(edited.created, false);
+      assert.equal((await readRule(source, 'space.4')).content, 'Second\n');
+    });
+  }
+
   it('does not create a file for a blank new rule', async () => {
     const dir = await fixture(files);
     const source = join(dir, 'tokenbook.config.json');
@@ -594,6 +643,76 @@ describe('token editing', () => {
     assert.equal(read(dir, 'rules/index.md'), 'Use {replica.next}.\n');
   });
 
+  it('moves direct, extended and referenced rules together with their source token', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        source: ['tokens.json'],
+        rules: ['rules/*.md', './docs/child.old.MD'],
+      },
+      'tokens.json': {
+        base: { old: { $type: 'number', $value: 1 } },
+        child: { $extends: '{base}' },
+        replica: { $ref: '#/child' },
+      },
+      'rules/base.old.md': 'Use {child.old}.',
+      'docs/child.old.MD': 'Use {replica.old}.',
+      'rules/replica.old.md': 'Use {base.old}.',
+      'rules/index.md': 'Overview {child.old}.',
+    });
+    const source = join(dir, 'tokenbook.config.json');
+    const { revision } = await readToken(source, 'base.old', 'number');
+    await updateToken(source, 'base.old', 'number', { name: 'next', revision });
+    assert.deepEqual((await loadConfig(source)).rules, ['rules/*.md', './docs/child.next.MD']);
+    assert.deepEqual((await loadTokenbook(source)).rules, {
+      'base.next': 'Use {child.next}.',
+      'child.next': 'Use {replica.next}.',
+      'replica.next': 'Use {base.next}.',
+      index: 'Overview {child.next}.',
+    });
+    for (const file of ['rules/base.old.md', 'docs/child.old.MD', 'rules/replica.old.md']) {
+      assert.equal(existsSync(join(dir, file)), false);
+    }
+    const report = await checkTokens(await loadConfig(source));
+    assert.equal(
+      report.warnings.some(({ code }) => code === 'unknown-rule-target'),
+      false
+    );
+  });
+
+  for (const conflict of ['file', 'theme', 'pattern']) {
+    it(`leaves all files intact on an inherited rule conflict (${conflict})`, async () => {
+      const project = {
+        'tokenbook.config.json': {
+          source: ['tokens.json'],
+          rules: conflict === 'pattern' ? ['rules/*.md', '!rules/child.next.md'] : ['rules/*.md'],
+          themes: conflict === 'theme' ? { light: ['light.json'], dark: ['dark.json'] } : undefined,
+        },
+        'tokens.json': {
+          base: { old: { $type: 'number', $value: 1 } },
+          child: { $extends: '{base}' },
+        },
+        'light.json': {},
+        'dark.json': { child: { old: { $type: 'number', $value: 2 } } },
+        'rules/base.old.md': 'Use {base.old}.',
+        'rules/child.old.md': 'Child only.',
+        'rules/index.md': 'Overview {base.old}.',
+        ...(conflict === 'file' ? { 'rules/child.next.md': 'Existing.' } : {}),
+      };
+      const dir = await fixture(project);
+      const source = join(dir, 'tokenbook.config.json');
+      await assert.rejects(
+        updateToken(source, 'base.old', 'number', { name: 'next' }),
+        conflict === 'theme' ? /child\.old/ : /child\.next\.md/
+      );
+      for (const [file, value] of Object.entries(project)) {
+        assert.equal(read(dir, file), typeof value === 'string' ? value : JSON.stringify(value));
+      }
+      assert.equal(existsSync(join(dir, 'rules/base.next.md')), false);
+      assert.equal(existsSync(join(dir, 'rules/child.next.md')), conflict === 'file');
+      assert.equal(existsSync(join(dir, 'tokenbook-changes')), false);
+    });
+  }
+
   it('does not retarget a shared inherited reference with a different local override', async () => {
     const dir = await fixture({
       'tokenbook.config.json': {
@@ -699,6 +818,107 @@ describe('token editing', () => {
     );
   });
 
+  it('keeps the overview in place when renaming the root index token', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': { source: ['tokens.json'], rules: ['rules/index.md'] },
+      'tokens.json': { index: { $type: 'number', $value: 1 } },
+      'rules/index.md': 'Project overview {index}.',
+    });
+    const source = join(dir, 'tokenbook.config.json');
+    const { revision } = await readToken(source, 'index', 'number');
+    await updateToken(source, 'index', 'number', { name: 'xs', revision });
+    assert.deepEqual((await loadConfig(source)).rules, ['rules/index.md']);
+    assert.deepEqual((await loadTokenbook(source)).rules, { index: 'Project overview {xs}.' });
+    assert.equal(existsSync(join(dir, 'rules/xs.md')), false);
+    await updateToken(source, 'xs', 'number', { name: 'index' });
+    assert.equal(read(dir, 'rules/index.md'), 'Project overview {index}.\n');
+  });
+
+  it('rejects turning a token rule into the project overview before writing', async () => {
+    const settings = { source: ['tokens.json'] };
+    const data = { size: { $type: 'number', $value: 1 } };
+    const dir = await fixture({
+      'tokenbook.config.json': settings,
+      'tokens.json': data,
+      'rules/size.md': 'Use {size}.',
+    });
+    const source = join(dir, 'tokenbook.config.json');
+    await assert.rejects(
+      updateToken(source, 'size', 'number', { name: 'index' }),
+      /rules\/size\.md.*overview/
+    );
+    assert.equal(read(dir, 'tokenbook.config.json'), JSON.stringify(settings));
+    assert.equal(read(dir, 'tokens.json'), JSON.stringify(data));
+    assert.equal(read(dir, 'rules/size.md'), 'Use {size}.');
+    assert.equal(existsSync(join(dir, 'rules/index.md')), false);
+    assert.equal(existsSync(join(dir, 'tokenbook-changes')), false);
+  });
+
+  it('moves a nested index rule in both directions', async () => {
+    const dir = await fixture({
+      ...files,
+      'rules/space.4.md': 'Use {space.4}.',
+    });
+    const source = join(dir, 'tokenbook.config.json');
+    await updateToken(source, 'space.4', 'dimension', { name: 'index' });
+    assert.equal(read(dir, 'rules/space.index.md'), 'Use {space.index}.\n');
+    await updateToken(source, 'space.index', 'dimension', { name: 'xs' });
+    assert.equal(read(dir, 'rules/space.xs.md'), 'Use {space.xs}.\n');
+    assert.equal(read(dir, 'rules/index.md'), files['rules/index.md']);
+  });
+
+  for (const pattern of ['./rules/space.4.md', 'rules/space.4.MD', 'rules/*.Md']) {
+    it(`keeps ${pattern} connected after renaming a token`, async () => {
+      const text = config.replace('rules/*.md', pattern);
+      const file = pattern.replace('./', '').replace('*', 'space.4');
+      const dir = await fixture({
+        ...files,
+        'tokenbook.config.json': text,
+        [file]: 'Use {space.4}.',
+      });
+      const source = join(dir, 'tokenbook.config.json');
+      const { revision } = await readToken(source, 'space.4', 'dimension');
+      await updateToken(source, 'space.4', 'dimension', { name: 'xs', revision });
+      assert.equal(read(dir, 'tokenbook.config.json'), text.replace('space.4', 'space.xs'));
+      assert.equal(existsSync(join(dir, file)), false);
+      assert.deepEqual(await readRule(source, 'space.xs'), {
+        exists: true,
+        file: file.replace('space.4', 'space.xs'),
+        content: 'Use {space.xs}.\n',
+      });
+      await readToken(source, 'space.xs', 'dimension');
+    });
+  }
+
+  for (const ext of ['md', 'MD', 'Md']) {
+    it(`refuses to disconnect a .${ext} rule through a glob or inline config before writing`, async () => {
+      const file = `rules/space.4.${ext}`;
+      for (const rules of [
+        [`rules/space.4*.${ext}`],
+        [`rules/*.${ext}`, `!rules/space.xs.${ext}`],
+        [file],
+      ]) {
+        const inline = rules[0] === file;
+        const settings = { source: ['tokens/*.json'], rules };
+        const dir = await fixture({
+          ...files,
+          'tokenbook.config.json': settings,
+          [file]: 'Use {space.4}.',
+        });
+        const source = inline ? settings : join(dir, 'tokenbook.config.json');
+        await assert.rejects(
+          updateToken(source, 'space.4', 'dimension', { name: 'xs' }, dir),
+          inline ? /rules\.0 in the inline config/ : /rules.*space\.xs\.md/i
+        );
+        assert.equal(read(dir, 'tokens/a.json'), tokens);
+        assert.equal(read(dir, 'tokenbook.config.json'), JSON.stringify(settings));
+        assert.equal(read(dir, file), 'Use {space.4}.');
+        assert.equal(existsSync(join(dir, `rules/space.xs.${ext}`)), false);
+        assert.equal(existsSync(join(dir, 'tokenbook-changes')), false);
+      }
+    });
+  }
+
   it('rejects renaming when the destination rule already exists', async () => {
     const dir = await fixture({
       ...files,
@@ -753,8 +973,10 @@ describe('token editing', () => {
 
   it('restores the moved rule and page references if writing the journal fails', async () => {
     const original = 'Use {color.black}.';
+    const explicit = config.replace('rules/*.md', 'rules/color.black.md');
     const dir = await fixture({
       ...files,
+      'tokenbook.config.json': explicit,
       'rules/color.black.md': original,
       'pages/intro.md': original,
       'tokenbook-changes': 'Existing file',
@@ -763,6 +985,7 @@ describe('token editing', () => {
       updateToken(join(dir, 'tokenbook.config.json'), 'color.black', 'color', { name: 'ink' }),
       { code: 'ENOTDIR' }
     );
+    assert.equal(read(dir, 'tokenbook.config.json'), explicit);
     assert.equal(read(dir, 'rules/color.black.md'), original);
     assert.equal(read(dir, 'pages/intro.md'), original);
     assert.equal(existsSync(join(dir, 'rules/color.ink.md')), false);
@@ -2232,6 +2455,92 @@ describe('generated style files', () => {
       assert.equal(existsSync(join(dir, 'tokens/new.json')), false);
     }
     assert.equal(lstatSync(alias).isSymbolicLink(), true);
+  });
+
+  for (const [group, themed] of [
+    ['size', false],
+    ['size', true],
+    ['spacing', true],
+  ] as const) {
+    it(`rejects conflicting Tailwind names for space and ${group} (themed: ${themed})`, async () => {
+      const dir = await fixture({
+        'tokenbook.config.json': {
+          source: ['tokens.json'],
+          themes: themed ? { light: ['light.json'], dark: ['dark.json'] } : undefined,
+          generate: [
+            { format: 'css', path: 'tokens.css' },
+            { format: 'tailwind', path: 'theme.css' },
+          ],
+        },
+        'tokens.json': {
+          space: { $type: 'dimension', sm: { $value: { value: 8, unit: 'px' } } },
+          [group]: { $type: 'dimension', sm: { $value: { value: 24, unit: 'px' } } },
+        },
+        'light.json': {},
+        'dark.json': {},
+        'theme.css': 'Original theme',
+      });
+      const source = join(dir, 'tokenbook.config.json');
+      const config = await loadConfig(source);
+      const model = await buildModel(config);
+      const { errors } = await checkTokens(config);
+      assert.equal(errors.length, 1);
+      assert.equal(errors[0].code, 'duplicate-tailwind-var');
+      for (const text of ['--spacing-sm', 'space.sm', `${group}.sm`]) {
+        assert.ok(errors[0].message.includes(text));
+      }
+      assert.throws(() => generateFile(model, 'tailwind'), /--spacing-sm/);
+      await assert.rejects(writeGenerated(source), /--spacing-sm/);
+      assert.equal(read(dir, 'theme.css'), 'Original theme');
+      assert.equal(existsSync(join(dir, 'tokens.css')), false);
+      assert.match(generateFile(model, 'css'), /--space-sm: 8px/);
+      assert.ok(generateFile(model, 'scss').includes(`$${group}-sm: var(--${group}-sm)`));
+      assert.deepEqual(
+        (await checkTokens({ ...config, generate: [{ format: 'css' }] })).errors,
+        []
+      );
+      const hidden = { ...config, sections: [{ id: 'internal', tokens: [group], hidden: true }] };
+      assert.deepEqual((await checkTokens(hidden)).errors, []);
+      assert.match(generateFile(await buildModel(hidden), 'tailwind'), /--spacing-sm:/);
+    });
+  }
+
+  it('uses the same Tailwind visibility in automatic sections, preview and saved files', async () => {
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        source: ['base.json'],
+        generate: [{ format: 'tailwind', path: 'theme.css' }],
+        sections: [
+          { id: 'secret', tokens: ['size.private'], hidden: true },
+          { id: 'size', tokens: ['size'], automatic: true },
+        ],
+      },
+      'base.json': {
+        size: {
+          $type: 'dimension',
+          private: { sm: { $value: { value: 32, unit: 'px' } } },
+          ok: { $value: { value: 8, unit: 'px' } },
+        },
+        space: { $type: 'dimension', private: { sm: { $value: { value: 4, unit: 'px' } } } },
+      },
+    });
+    const source = join(dir, 'tokenbook.config.json');
+    const config = await loadConfig(source);
+    assert.deepEqual((await checkTokens(config)).errors, []);
+    const preview = generateFile(await buildModel(config, { preview: true }), 'tailwind');
+    await writeGenerated(source);
+    assert.equal(read(dir, 'theme.css'), preview);
+    assert.match(preview, /--spacing-private-sm: 4px;/);
+    assert.match(preview, /--spacing-ok: 8px;/);
+    assert.doesNotMatch(preview, /32px/);
+
+    // Явный родитель включает и токены вложенного скрытого раздела.
+    delete config.sections![1].automatic;
+    assert.ok(
+      (await checkTokens(config)).errors.some(({ code }) => code === 'duplicate-tailwind-var')
+    );
+    const visible = await buildModel(config);
+    assert.throws(() => generateFile(visible, 'tailwind'), /--spacing-private-sm/);
   });
 
   it('builds Tailwind, SCSS and Less from the same tokens', async () => {

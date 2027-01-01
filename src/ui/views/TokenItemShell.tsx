@@ -8,7 +8,6 @@ import { useRef, type CSSProperties, type ReactNode } from 'react';
 import { useClientText } from '../ClientText.tsx';
 import CopyButton from '../CopyButton.tsx';
 import dynamic from 'next/dynamic';
-import { useRouter } from 'next/navigation';
 
 import { useInView } from '../use-in-view.ts';
 
@@ -65,7 +64,7 @@ const TokenItemShell = ({
   const root = useRef<HTMLDivElement>(null);
   // Кнопки — только у плиток рядом с экраном: в HTML страницы с сотнями токенов их нет.
   const near = useInView(root);
-  const router = useRouter();
+  const link = useRef<HTMLAnchorElement>(null);
   const tone = copyTone && TONE_HOVER[copyTone];
   const icon = copyTone && TONE_ICON[copyTone];
   const buttons = (
@@ -98,6 +97,7 @@ const TokenItemShell = ({
       >
         <Tooltip content={`${t.openToken}: ${id}`}>
           <Link
+            ref={link}
             href={href}
             scroll={false}
             className='tb:flex tb:min-w-0 tb:grow tb:flex-col tb:gap-y-10 tb:rounded-8'
@@ -116,7 +116,7 @@ const TokenItemShell = ({
                   theme='ghost'
                   leftIcon={ArrowsPointingOutIcon}
                   aria-label={`${t.openToken}: ${id}`}
-                  onClick={() => router.push(href, { scroll: false })}
+                  onClick={() => link.current?.click()}
                   textClassName={icon}
                   className={clsx('tb:w-full! tb:min-w-0 tb:flex-1', tone)}
                 />

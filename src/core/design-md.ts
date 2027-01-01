@@ -215,7 +215,7 @@ export function designMd(model: TokenbookModel): string {
       const scoped = token.themed || values.length < model.modes.length;
       const summary = (scoped ? values : values.slice(0, 1))
         .map(([mode, value]) => `${scoped ? `${mode}: ` : ''}\`${value.css}\``)
-        .join(' · ');
+        .join(', ');
       const usage = cssUsage(token).replace(/\n/g, ' ');
       return `- **${token.id}** (\`${usage}\`): ${summary}${token.description ? ` — ${token.description.replace(/\s+/g, ' ')}` : ''}`;
     });

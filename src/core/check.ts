@@ -1,9 +1,11 @@
+import { isLocalPreview } from './project-paths.ts';
 // Проверка токенов: ссылки, типы, форма значений по DTCG 2025.10, темы, дубли.
 
 import { existsSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { changelogFiles, readChangelogFile } from './changelog.ts';
 import { configTokenReference, isPair } from './contrast.ts';
+import { TailwindConflictError, tailwindVar } from './css.ts';
 import { pageFiles, pageId } from './pages.ts';
 import { isObject, type Json } from './json.ts';
 import {
@@ -18,6 +20,7 @@ import {
   mergeTokenFiles,
   normalizing,
   readTokenSources,
+  themeEntries,
   type TokenFile,
 } from './token-sources.ts';
 import { OVERVIEW_RULE, ruleFiles } from './rules.ts';
@@ -455,8 +458,13 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
   const themes: [string, TokenFile[]][] = [];
   try {
     base = await readTokenSources(config.source, config.rootDir, normalizing(config));
-    for (const [mode, patterns] of Object.entries(config.themes ?? {})) {
-      themes.push([mode, await readTokenSources(patterns, config.rootDir, normalizing(config))]);
+    for (const [mode, patterns] of themeEntries(config)) {
+      themes.push([
+        mode,
+        !themes.length && !patterns.length
+          ? []
+          : await readTokenSources(patterns, config.rootDir, normalizing(config)),
+      ]);
     }
   } catch (error) {
     return fail(error);
@@ -558,6 +566,10 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
 
   const ids = new Set<string>();
   const vars = new Map<string, Set<string>>();
+  const tailwind =
+    Array.isArray(config.generate) && config.generate.some((item) => item?.format === 'tailwind')
+      ? new Map<string, string>()
+      : null;
   for (const { mode, tokens, themeDefs, resolveToken: resolve } of modes) {
     for (const raw of tokens.values()) {
       ids.add(raw.id);
@@ -626,6 +638,37 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
       for (const name of names) {
         if (!vars.has(name)) vars.set(name, new Set());
         vars.get(name)!.add(raw.id);
+      }
+
+      // Оба блока Tailwind используют имена и значения первой темы.
+      if (tailwind && mode === modes[0].mode && resolved?.type) {
+        const name = tailwindVar({ path: raw.path, type: resolved.type });
+        const matches = (config.sections ?? []).flatMap((section) =>
+          Array.isArray(section?.tokens)
+            ? section.tokens
+                .filter((group) => raw.id === group || raw.id.startsWith(`${group}.`))
+                .map((group) => ({ section, group }))
+            : []
+        );
+        // Как в buildModel, автоматический раздел пропускает группы других разделов.
+        const visible = matches.some(
+          ({ section, group }) =>
+            !section.hidden &&
+            (!section.automatic || matches.every((other) => other.group === group))
+        );
+        if (name && (!matches.length || visible)) {
+          const owner = tailwind.get(name);
+          if (owner === undefined) tailwind.set(name, raw.id);
+          else {
+            add({
+              level: 'error',
+              code: 'duplicate-tailwind-var',
+              message: new TailwindConflictError(name, owner, raw.id, config.locale).message,
+              token: raw.id,
+              file,
+            });
+          }
+        }
       }
 
       // Ссылка на устаревший токен из неустаревшего.
@@ -734,6 +777,59 @@ async function checkTokenFiles(config: ResolvedConfig): Promise<CheckReport> {
       message: `sections[${index}] needs an "id" and a non-empty "tokens" list of group ids, got ${show(section)}`,
     });
   }
+  const nonEmpty = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+  const { playground, roles, usagePrefixes, figmaIds } = config;
+  if (
+    playground !== undefined &&
+    (!isObject(playground) ||
+      (playground.button !== undefined && typeof playground.button !== 'boolean') ||
+      (playground.pages !== undefined &&
+        (!Array.isArray(playground.pages) || !playground.pages.every(isLocalPreview))))
+  )
+    add({
+      level: 'error',
+      code: 'invalid-playground',
+      message:
+        'Use a boolean for playground.button and give each page a title and a local HTTP or HTTPS URL without credentials.',
+    });
+  if (
+    roles !== undefined &&
+    (!Array.isArray(roles) ||
+      !roles.every(
+        (rule) =>
+          nonEmpty(rule?.token) &&
+          Array.isArray(rule.allowed) &&
+          rule.allowed.length > 0 &&
+          rule.allowed.every(nonEmpty) &&
+          (rule.exception === undefined ||
+            (nonEmpty(rule.exception?.owner) && nonEmpty(rule.exception?.reason)))
+      ))
+  )
+    add({
+      level: 'error',
+      code: 'invalid-roles',
+      message:
+        'Each entry in roles needs a token and a non-empty allowed list. Include owner and reason for exceptions.',
+    });
+  if (
+    usagePrefixes !== undefined &&
+    (!Array.isArray(usagePrefixes) || !usagePrefixes.every(nonEmpty))
+  )
+    add({
+      level: 'error',
+      code: 'invalid-usage-prefixes',
+      message: 'Set usagePrefixes to a list of non-empty strings.',
+    });
+  if (
+    figmaIds !== undefined &&
+    (!isObject(figmaIds) ||
+      !Object.entries(figmaIds).every(([key, value]) => nonEmpty(key) && nonEmpty(value)))
+  )
+    add({
+      level: 'error',
+      code: 'invalid-figma-ids',
+      message: 'Map each variable ID in figmaIds to a non-empty token ID.',
+    });
   for (const [index, pair] of (config.contrast ?? []).entries()) {
     if (isPair(pair)) continue;
     add({
@@ -1007,7 +1103,7 @@ export function formatCheckReport(report: CheckReport, cwd = process.cwd()): str
   }
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   lines.push(
-    `${count(report.errors.length, 'error')}, ${count(report.warnings.length, 'warning')} · ${count(report.tokens, 'token')} in ${count(report.files, 'file')}`
+    `${count(report.errors.length, 'error')}, ${count(report.warnings.length, 'warning')}, ${count(report.tokens, 'token')} in ${count(report.files, 'file')}`
   );
   return lines.join('\n');
 }

@@ -1,45 +1,52 @@
 import type { TokenbookModel } from '../core/types.ts';
 import type { Messages } from '../i18n.ts';
-import NotFoundView, { type NotFoundVariant } from './NotFoundView.tsx';
+import Link from './Link.tsx';
+import NotFoundHome from './NotFoundHome.tsx';
 import { buildMenu, flatMenu } from './Sidebar.tsx';
 import { href } from './utils.ts';
 
 interface NotFoundPageProps {
-  /** Варианты по языкам: первый — язык по умолчанию. */
-  variants: { model: TokenbookModel; route: string; t: Messages }[];
+  model: TokenbookModel;
+  route: string;
+  t: Messages;
   edit?: boolean;
 }
 
-/** Текст 404 и разделы меню на одном языке. */
-export const notFoundVariant = (
-  model: TokenbookModel,
-  route: string,
-  t: Messages,
-  edit = false
-): NotFoundVariant => {
+const NotFoundPage = ({ model, route, t, edit = false }: NotFoundPageProps) => {
   const menu = buildMenu(model, edit, t, route);
-  return {
-    locale: model.locale,
-    route: href(route),
-    title: t.notFoundTitle,
-    home: t.notFoundHome,
-    documentTitle: `${t.notFoundTitle} — ${model.title}`,
-    items: flatMenu([...menu.styles, ...menu.bottom, ...menu.settings]).map((item) => ({
-      key: item.href ?? item.id ?? item.title,
-      title: item.title,
-      href: item.href ?? href(route, item.id),
-    })),
-  };
-};
+  const items = flatMenu([...menu.styles, ...menu.bottom, ...menu.settings]).map((item) => ({
+    key: item.href ?? item.id ?? item.title,
+    title: item.title,
+    href: item.href ?? href(route, item.id),
+  }));
+  return (
+    <div className='tb:flex tb:flex-col tb:gap-y-32'>
+      <header className='tb:flex tb:flex-col tb:gap-y-12'>
+        <p className='tb:text-tm16 tb:text-primary-400'>404</p>
+        <h1 className='tb:text-h32 tb:text-text-primary tb:tracking-[-0.02em]'>
+          {t.notFoundTitle}
+        </h1>
+        <div className='tb:pt-8'>
+          <NotFoundHome href={href(route)}>{t.notFoundHome}</NotFoundHome>
+        </div>
+      </header>
 
-/**
- * 404 внутри каркаса документации: что случилось, кнопка на обзор и те же разделы, что в меню.
- * У страницы 404 нет своего адреса, поэтому язык выбирается в браузере по началу адреса (`/de/…`).
- */
-const NotFoundPage = ({ variants, edit = false }: NotFoundPageProps) => (
-  <NotFoundView
-    variants={variants.map(({ model, route, t }) => notFoundVariant(model, route, t, edit))}
-  />
-);
+      {items.length > 0 && (
+        <ul className='tb:flex tb:flex-wrap tb:gap-8'>
+          {items.map((item) => (
+            <li key={item.key}>
+              <Link
+                href={item.href}
+                className='tb:border-secondary-200 tb:hover:border-primary-300 tb:text-t14 tb:text-text-primary tb:block tb:rounded-12 tb:border tb:px-12 tb:py-8 tb:transition-colors tb:duration-150'
+              >
+                {item.title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
 
 export default NotFoundPage;

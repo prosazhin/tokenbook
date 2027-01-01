@@ -74,7 +74,10 @@ describe('switches', () => {
     };
     const names = list.result.tools.map((tool) => tool.name);
     assert.equal(names.includes('get_audit'), false);
-    assert.equal(names.length, MCP_TOOLS.length - 1);
+    assert.deepEqual(
+      names,
+      MCP_TOOLS.filter((name) => name !== 'get_audit' && name !== 'get_impact')
+    );
     const call = (await handleMcpMessage(async () => model, {
       id: 2,
       method: 'tools/call',

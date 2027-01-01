@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import type { HelpBlock } from '../i18n-help.ts';
+import Link from './Link.tsx';
+import { helpAnchor, type HelpBlock } from '../i18n-help.ts';
 
 /** `код` в обратных кавычках → <code>. */
 const inline = (text: string): ReactNode[] =>
@@ -17,7 +18,15 @@ const inline = (text: string): ReactNode[] =>
   );
 
 /** `anchor` — якорь блока на общей странице помощи (`audit-cvd`); без него — id блока. */
-export const HelpBlockView = ({ block, anchor }: { block: HelpBlock; anchor?: string }) => (
+export const HelpBlockView = ({
+  block,
+  anchor,
+  helpHref = '',
+}: {
+  block: HelpBlock;
+  anchor?: string;
+  helpHref?: string;
+}) => (
   <section
     id={anchor ?? block.id}
     className='tb:flex tb:scroll-mt-(--tb-top) tb:flex-col tb:gap-y-12'
@@ -31,6 +40,14 @@ export const HelpBlockView = ({ block, anchor }: { block: HelpBlock; anchor?: st
         {inline(paragraph)}
       </p>
     ))}
+    {block.related && (
+      <Link
+        className='tb-link tb:self-start tb:text-t14'
+        href={helpHref + '#' + helpAnchor(block.related.topic, block.related.block)}
+      >
+        {block.related.label}
+      </Link>
+    )}
     {block.steps && (
       <ol className='tb:text-t16 tb:text-text-primary tb:flex tb:max-w-680 tb:list-decimal tb:flex-col tb:gap-y-8 tb:pl-24'>
         {block.steps.map((step) => (

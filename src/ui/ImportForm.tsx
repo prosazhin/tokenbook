@@ -44,7 +44,13 @@ const Message = ({ notice }: { notice: Notice }) =>
   );
 
 /** Импорт из Figma (по API) и из файлов: показать результат, записать файлы, подключить к конфигу. */
-const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
+const ImportForm = ({
+  figma,
+  onImport,
+}: {
+  figma: FigmaStatus;
+  onImport?: (state: 'pending' | 'idle' | 'changed' | ImportResult) => void;
+}) => {
   const edit = useEdit();
   const router = useRouter();
   const [format, setFormat] = useState<ImportFormat>('figma-variables');
@@ -52,18 +58,27 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
   const [pasted, setPasted] = useState('');
   const [out, setOut] = useState('tokens');
   const [connect, setConnect] = useState(true);
-  const [from, setFrom] = useState<'figma' | 'files'>('files');
-  const [result, setResult] = useState<ImportResult | null>(null);
-  const [notice, setNotice] = useState<Notice>(null);
-  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<{
+    from: 'figma' | 'files';
+    result?: ImportResult;
+    notice?: Notice;
+  } | null>(null);
+  const { from, result, notice } = preview ?? {};
+  const [pending, setPending] = useState<'preview' | 'write' | null>(null);
+  const [reading, setReading] = useState(false);
+  const [unreadable, setUnreadable] = useState('');
+  const writing = pending === 'write';
+  const busy = pending !== null || reading;
   if (!edit) return null;
   const t = getEditMessages(edit).importPage;
 
   const files = [...chosen, ...(pasted.trim() ? [{ name: 'tokens', text: pasted }] : [])];
 
   const run = async (source: 'figma' | 'files', write: boolean) => {
-    setBusy(true);
-    setNotice(null);
+    const request = { from: source, result: write ? result : undefined };
+    setPreview(request);
+    setPending(write ? 'write' : 'preview');
+    onImport?.('pending');
     try {
       const data = await editRequest<ImportResult>(edit.endpoint, {
         action: 'import',
@@ -74,8 +89,7 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
         write,
         connect,
       });
-      setFrom(source);
-      setResult(data);
+      let notice: Notice = null;
       if (write) {
         const parts = data.connectError
           ? []
@@ -89,26 +103,47 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
           );
         }
         if (data.changelogError) parts.push(t.changelogFailed(data.changelogError));
-        setNotice({
+        notice = {
           text: parts.join('. '),
           error: Boolean(data.connectError || data.changelogError),
-        });
+        };
         router.refresh();
       }
+      // Смена папки или исходных данных отменяет и ещё не полученный результат.
+      setPreview((current) =>
+        current === request ? { from: source, result: data, notice } : current
+      );
+      onImport?.(data);
     } catch (error) {
-      setResult(null);
-      setNotice({ text: (error as Error).message, error: true });
+      onImport?.('idle');
+      setPreview((current) =>
+        current === request
+          ? { from: source, notice: { text: (error as Error).message, error: true } }
+          : current
+      );
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   };
 
   const readFiles = async (list: File[]) => {
-    const next = await Promise.all(
-      list.map(async (file) => ({ name: file.name, text: await file.text() }))
-    );
+    setPreview(null);
+    setChosen([]);
+    setUnreadable('');
+    setReading(true);
+    onImport?.('pending');
+    const results = await Promise.allSettled(list.map(async (file) => file.text()));
+    setReading(false);
+    onImport?.('idle');
+    const next = [];
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') {
+        setUnreadable(list[index].name);
+        return;
+      }
+      next.push({ name: list[index].name, text: result.value });
+    }
     setChosen(next);
-    setResult(null);
   };
 
   const fresh = result?.files.filter((file) => !file.exists).length ?? 0;
@@ -119,7 +154,7 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
         size='s'
         color='primary'
         disabled={!figma.configured || !figma.fileKey || busy}
-        loading={busy && from === 'figma'}
+        loading={pending === 'preview' && from === 'figma'}
         onClick={() => void run('figma', false)}
         className='tb:w-auto! tb:self-start'
       >
@@ -136,13 +171,15 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
               value={format}
               onChange={(value) => {
                 setFormat(value as ImportFormat);
-                setResult(null);
+                setPreview(null);
+                onImport?.('changed');
               }}
               aria-label={t.format}
             >
               {FORMATS.map((item) => (
                 <InlineRadio
                   key={item}
+                  disabled={writing}
                   value={item}
                 >
                   {t.formats[item]}
@@ -151,6 +188,7 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
             </InlineRadioGroup>
           </LabelGroup>
           <FileDrop
+            disabled={onImport ? busy : writing || reading}
             title={t.chooseFiles}
             drop={t.dropFiles}
             limits={t.dropFilesHint}
@@ -165,22 +203,34 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
                   color='secondary'
                   theme='border'
                   leftIcon={TrashIcon}
+                  disabled={writing || reading}
                   aria-label={t.removeFiles}
                   onClick={() => {
                     setChosen([]);
-                    setResult(null);
+                    setPreview(null);
+                    onImport?.('changed');
                   }}
                   className='tb:w-auto!'
                 />
               </Tooltip>
             }
           />
+          {unreadable && (
+            <span
+              role='alert'
+              className='tb:text-t12 tb:text-danger-300 tb:break-all'
+            >
+              {t.readFailed(unreadable)}
+            </span>
+          )}
           <Label text={t.paste}>
             <Textarea
+              disabled={writing}
               value={pasted}
               onChange={(value) => {
                 setPasted(value);
-                setResult(null);
+                setPreview(null);
+                onImport?.('changed');
               }}
               rows={6}
             />
@@ -190,7 +240,7 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
               size='s'
               color='primary'
               disabled={files.length === 0 || busy}
-              loading={busy && from === 'files'}
+              loading={pending === 'preview' && from === 'files'}
               onClick={() => void run('files', false)}
               className='tb:w-auto!'
             >
@@ -200,22 +250,52 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
         </div>
       </Group>
 
-      {(result || notice) && (
+      {from && (
         <Group title={t.result}>
           <div className='tb:flex tb:flex-col tb:gap-y-12'>
+            {!result?.written && (
+              <Label text={t.folder}>
+                <Input
+                  size='s'
+                  disabled={writing}
+                >
+                  <Input.Control
+                    value={out}
+                    onChange={(value) => {
+                      setOut(value);
+                      setPreview({ from });
+                      onImport?.('changed');
+                    }}
+                  />
+                </Input>
+              </Label>
+            )}
+            {!result && (
+              <Button
+                size='s'
+                color='primary'
+                disabled={busy}
+                onClick={() => void run(from, false)}
+                className='tb:w-auto! tb:self-start'
+              >
+                {t.refreshPreview}
+              </Button>
+            )}
             {result && (
               <>
                 <ul className='tb:flex tb:flex-col tb:gap-y-4'>
                   {result.files.map((file) => (
                     <li
                       key={file.path}
-                      className='tb:text-t12 tb:flex tb:flex-wrap tb:items-baseline tb:gap-x-12'
+                      className='tb:text-t12 tb:flex tb:flex-wrap tb:items-baseline tb:gap-x-12 tb:gap-y-4'
                     >
                       <code className='tb:break-all'>{file.path}</code>
                       <Badge
                         size='s'
                         color='secondary'
                         theme='light'
+                        className='tb:w-fit tb:max-w-full tb:h-auto!'
+                        textClassName='tb:min-w-0! tb:text-center tb:whitespace-normal tb:wrap-anywhere'
                       >
                         {t.tokens(file.tokens)}
                       </Badge>
@@ -223,6 +303,8 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
                         size='s'
                         color={file.exists ? 'warning' : 'success'}
                         theme='light'
+                        className='tb:w-fit tb:max-w-full tb:h-auto!'
+                        textClassName='tb:min-w-0! tb:text-center tb:whitespace-normal tb:wrap-anywhere'
                       >
                         {file.exists ? t.exists : t.isNew}
                       </Badge>
@@ -239,18 +321,14 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
                 )}
                 {!result.written && (
                   <>
-                    <Label text={t.folder}>
-                      <Input size='s'>
-                        <Input.Control
-                          value={out}
-                          onChange={setOut}
-                        />
-                      </Input>
-                    </Label>
                     <Checkbox
                       size='s'
+                      disabled={writing}
                       checked={connect}
-                      onChange={setConnect}
+                      onChange={(value) => {
+                        setConnect(value);
+                        onImport?.('changed');
+                      }}
                       description={t.connectHint}
                     >
                       {t.connect}
@@ -260,7 +338,7 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
                         size='s'
                         color='primary'
                         disabled={fresh === 0 || busy}
-                        loading={busy}
+                        loading={writing}
                         onClick={() => void run(from, true)}
                         className='tb:w-auto!'
                       >
@@ -271,7 +349,7 @@ const ImportForm = ({ figma }: { figma: FigmaStatus }) => {
                 )}
               </>
             )}
-            <Message notice={notice} />
+            <Message notice={notice ?? null} />
           </div>
         </Group>
       )}

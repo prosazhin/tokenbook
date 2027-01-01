@@ -3,10 +3,17 @@
 import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/16/solid';
 import { Button, Dialog, Tooltip } from '@prosazhin/pbcomponents';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { TokenModel } from '../core/types.ts';
 import { useClientText } from './ClientText.tsx';
-import { useEdit } from './EditContext.tsx';
+import { RuleDialogVisible, useEdit } from './EditContext.tsx';
 import { DeprecatedBadge } from './parts.tsx';
 import TokenCard, { type CardContext } from './TokenCard.tsx';
 import TokenEditButton from './TokenEditButton.tsx';
@@ -50,13 +57,18 @@ const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
   );
   const router = useRouter();
   const searchParams = useSearchParams();
-  const id = searchParams.get('token');
+  const ruleVisible = useContext(RuleDialogVisible);
+  const edit = useEdit();
+  const [dismissed, setDismissed] = useState<string>();
+  const requested = searchParams.get('token');
+  if (dismissed && !edit?.refreshing && requested !== dismissed) setDismissed(undefined);
+  const id = requested === dismissed ? null : requested;
   const editId = searchParams.get('edit');
   const index = tokens ?? context.sectionOf;
   const active = id && Object.hasOwn(index, id) ? id : null;
   // Пока диалог закрывается с анимацией, показываем последний токен.
   const [shown, setShown] = useState(active);
-  if (active && active !== shown) setShown(active);
+  if (id !== null && active !== shown) setShown(active);
   const section = source && shown ? source.sections.indexOf(context.sectionOf[shown]) : -1;
   const url =
     source && section >= 0 ? `${source.url}/${section}-${source.revision}.json` : undefined;
@@ -85,13 +97,45 @@ const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
     return () => request.abort();
   }, [open, url, data, attempt]);
   const t = useClientText().site;
-  const edit = useEdit();
   const canEdit = process.env.TOKENBOOK_BUILD !== '1' && Boolean(edit);
   // Токен, который правится (`?edit=<id>`, кнопку ставят рядом с «Копировать»): окно правки поверх страницы.
-  const editing = canEdit && editId && Object.hasOwn(index, editId) ? editId : null;
+  // При удалении токена с диска оставляем открытым редактор с черновиком.
+  const editing = canEdit ? editId : null;
   const creating = canEdit && searchParams.has('new-token');
+  const [created, setCreated] = useState<string>();
+  const waiting = created === id && !active && !editing;
+  if (created && !creating && !waiting) setCreated(undefined);
+  // Сначала Next должен принять новый URL, иначе refresh может отменить смену параметров.
+  const refresh = edit?.refresh;
+  useEffect(() => {
+    if (waiting && !creating) refresh?.();
+  }, [waiting, creating, refresh]);
+  const unavailable = id !== null && !active && !editing && !creating && !waiting;
 
-  const go = (changes: { token?: string | null; edit?: string | null; 'new-token'?: null }) => {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previous = useRef(active);
+  useLayoutEffect(() => {
+    const from = previous.current;
+    previous.current = active;
+    const title = heading.current;
+    if (!from || !active || from === active || !title) return;
+    // Прокрутка принадлежит внутренней обёртке Dialog. Страницу под ним не трогаем.
+    for (let el = title.parentElement; el && el.tagName !== 'DIALOG'; el = el.parentElement) {
+      el.scrollTop = 0;
+    }
+    // При возврате по истории браузер сбрасывает фокус после popstate.
+    const frame = requestAnimationFrame(() => {
+      if (!title.closest('dialog')?.querySelector('button:enabled:focus')) {
+        title.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active]);
+
+  const go = (
+    changes: { token?: string | null; edit?: string | null; 'new-token'?: null },
+    state: unknown = null
+  ) => {
     const params = new URLSearchParams(window.location.search);
     for (const [name, value] of Object.entries(changes)) {
       if (value) params.set(name, value);
@@ -100,11 +144,16 @@ const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
     // Без перехода роутера: карточка — та же страница, а переход заново скачал бы её данные (index.txt).
     // Next следит за history и обновляет useSearchParams сам.
     window.history.replaceState(
-      null,
+      state,
       '',
       `${window.location.pathname}${params.size ? `?${params}` : ''}${window.location.hash}`
     );
   };
+
+  // Синхронизируем параметры Next после применения данных, не прерывая refresh.
+  useLayoutEffect(() => {
+    if (dismissed && requested === dismissed && !edit?.refreshing) go({ token: null });
+  });
 
   // Соседние токены раздела: листаются кнопками и стрелками ← →, без возврата к списку.
   const ids = Object.keys(index);
@@ -113,7 +162,7 @@ const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
   const nextId = position >= 0 ? ids[position + 1] : undefined;
 
   useLayoutEffect(() => {
-    if (position < 0 || editing || creating) return;
+    if (position < 0 || editing || creating || ruleVisible) return;
     const onKey = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -180,20 +229,24 @@ const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
     return () => document.removeEventListener('click', onClick, true);
   }, [router, context.basePath, context.local]);
 
-  return mounted ? (
+  return mounted && !ruleVisible ? (
     <>
       <Dialog
         id='tb-token'
-        open={Boolean(active)}
+        open={open || unavailable}
         onOpenChange={(open) => {
           if (!open) go({ token: null });
         }}
       >
         <Dialog.Header className='tb-root tb:flex tb:flex-col tb:gap-y-8'>
-          {shown && (
+          {shown ? (
             <>
               <div className='tb:flex tb:items-start tb:justify-between tb:gap-x-8'>
-                <h2 className='tb:text-h24 tb:desktop:text-h32 tb:text-text-primary tb:tracking-[-0.02em] tb:break-all'>
+                <h2
+                  ref={heading}
+                  tabIndex={-1}
+                  className='tb:text-h24 tb:desktop:text-h32 tb:text-text-primary tb:tracking-[-0.02em] tb:break-all'
+                >
                   {shown}
                 </h2>
                 {canEdit && context.local && (
@@ -241,6 +294,8 @@ const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
                 </div>
               )}
             </>
+          ) : (
+            <h2 className='tb:text-h24 tb:text-text-primary'>{t.cardUnavailable}</h2>
           )}
         </Dialog.Header>
         <Dialog.Body className='tb-root'>
@@ -294,10 +349,17 @@ const TokenDialog = ({ tokens, source, context }: TokenDialogProps) => {
             }}
           />
           <TokenCreate
-            open={creating}
-            onClose={(created) => {
-              if (!new URLSearchParams(window.location.search).has('new-token')) return;
-              go({ 'new-token': null, ...(created ? { token: created } : {}) });
+            open={creating || waiting}
+            onClose={(saved) => {
+              const params = new URLSearchParams(window.location.search);
+              if (params.has('new-token')) {
+                setCreated(saved);
+                go({ 'new-token': null, ...(saved ? { token: saved } : {}) });
+              } else if (created && params.get('token') === created && !saved) {
+                setDismissed(created);
+                // До конца обновления меняем только адрес текущей записи истории.
+                go({ token: null }, window.history.state);
+              }
             }}
           />
         </>

@@ -28,7 +28,7 @@ const files = {
 };
 
 describe('translations', () => {
-  it('covers the published interface in each bundled language', () => {
+  it('covers the published interface and editor in each bundled language', () => {
     const template = localeTemplate();
     const shared = new Set([
       'site.agentsMcp.clients.claude.title',
@@ -45,7 +45,7 @@ describe('translations', () => {
     for (const [locale, strings] of Object.entries(bundled)) {
       const valid = cleanTranslations(strings, template);
       for (const key of Object.keys(template)) {
-        if (/^(site|ui|audit)\./.test(key) && !shared.has(key)) {
+        if (/^(site|ui|audit|edit)\./.test(key) && !shared.has(key)) {
           assert.ok(valid[key], `${locale}: ${key}`);
         }
       }

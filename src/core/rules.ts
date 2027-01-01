@@ -2,7 +2,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { glob } from 'tinyglobby';
+import { glob, type FileSystemAdapter } from 'tinyglobby';
 import type { ResolvedConfig } from './types.ts';
 
 /** Правила по умолчанию — `rules/*.md` рядом с конфигом; папки может и не быть. */
@@ -12,10 +12,14 @@ export const DEFAULT_RULES = ['rules/*.md'];
 export const OVERVIEW_RULE = 'index';
 
 /** Файлы правил: ключ (имя файла без `.md`) → абсолютный путь. Порядок стабилен. */
-export async function ruleFiles(config: ResolvedConfig): Promise<Map<string, string>> {
+export async function ruleFiles(
+  config: ResolvedConfig,
+  fs?: FileSystemAdapter
+): Promise<Map<string, string>> {
   const files = await glob(config.rules ?? DEFAULT_RULES, {
     cwd: config.rootDir,
     absolute: true,
+    fs,
   });
   files.sort();
   return new Map(files.map((file) => [basename(file).replace(/\.md$/i, ''), file]));

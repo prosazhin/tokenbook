@@ -112,6 +112,8 @@ export const KeyStatus = ({
       size='xs'
       color={configured ? 'success' : 'secondary'}
       theme='light'
+      className='tb:w-fit tb:max-w-full tb:h-auto!'
+      textClassName='tb:min-w-0! tb:text-center tb:whitespace-normal tb:wrap-anywhere'
     >
       {configured ? connected : missing}
     </Badge>

@@ -1,16 +1,17 @@
 // ─── Токены в коде проекта ───────────────────────────────────────────────────
 // Какие токены реально встречаются в коде, какие нет и что написано вручную вместо токена.
 
-import { readFile, stat } from 'node:fs/promises';
-import { relative, resolve } from 'node:path';
+import { lstat, readFile, stat } from 'node:fs/promises';
+import { relative, resolve, sep } from 'node:path';
 import { glob, convertPathToPattern } from 'tinyglobby';
+import { tailwindVar } from './css.ts';
 import { formatColor } from './color-format.ts';
 import { modelTokens } from './tree.ts';
 import { fieldVar, typographyFields } from './usage.ts';
 import type { ResolvedConfig, TokenbookModel } from './types.ts';
 
-const EXTENSIONS = 'css,scss,less,html,js,jsx,mjs,ts,tsx,vue,svelte,mdx';
-const IGNORE = [
+export const USAGE_EXTENSIONS = 'css,scss,less,html,js,jsx,mjs,ts,tsx,vue,svelte,mdx';
+export const USAGE_IGNORE = [
   '**/node_modules/**',
   '**/.git/**',
   '**/dist/**',
@@ -47,53 +48,120 @@ export async function scanConfiguredUsage(model: TokenbookModel, config: Resolve
   return scanUsage(model, { cwd: config.rootDir, paths: config.usage });
 }
 
+interface ImpactScan {
+  previous: TokenbookModel;
+  ids: Set<string>;
+  prefixes?: string[];
+  previousPrefixes?: string[];
+  exclude: string[];
+  unavailable: string[];
+  locations: { id: string; variable: string; file: string; line: number }[];
+}
+
 export async function scanUsage(
   model: TokenbookModel,
-  options: { cwd: string; paths: string[] }
+  options: { cwd: string; paths: string[] },
+  impact?: ImpactScan
 ): Promise<UsageReport> {
   const tokens = modelTokens(model).map((item) => item.token);
   const byId = new Map(tokens.map((token) => [token.id, token]));
 
   const byVar = new Map<string, string>();
   const byValue = new Map<string, string>();
-  for (const token of tokens) {
-    byVar.set(token.cssVar, token.id);
-    for (const field of typographyFields(token)) byVar.set(fieldVar(token, field), token.id);
-    if (token.type !== 'color' && token.type !== 'dimension') continue;
-    for (const mode of Object.values(token.modes)) {
-      let css = mode.css.trim().toLowerCase();
-      if (token.type === 'color') css = formatColor(css, 'hex');
-      if (/^(#[0-9a-f]{6}|#[0-9a-f]{8}|-?\d+(\.\d+)?px)$/.test(css) && !byValue.has(css)) {
-        byValue.set(css, token.id);
+  for (const version of impact ? [impact.previous, model] : [model]) {
+    const prefixes = new Set(impact?.prefixes);
+    if (version !== model) {
+      for (const prefix of impact?.previousPrefixes ?? []) prefixes.add(prefix);
+    }
+    const tailwind = impact && version.generate.some((item) => item.format === 'tailwind');
+    for (const token of version === model
+      ? tokens
+      : modelTokens(version).map((item) => item.token)) {
+      if (impact && !impact.ids.has(token.id)) continue;
+      const name = tailwind && tailwindVar(token);
+      if (name) byVar.set(name, token.id);
+      if (!impact || !typographyFields(token).length) byVar.set(token.cssVar, token.id);
+      for (const variable of [
+        token.cssVar,
+        ...typographyFields(token).map((field) => fieldVar(token, field)),
+        ...(name ? [name] : []),
+      ]) {
+        if (variable !== token.cssVar) byVar.set(variable, token.id);
+        for (const prefix of prefixes) {
+          const prefixed = '--' + prefix + variable.slice(2);
+          if (!byVar.has(prefixed)) byVar.set(prefixed, token.id);
+        }
+      }
+      if (token.type !== 'color' && token.type !== 'dimension') continue;
+      for (const mode of Object.values(token.modes)) {
+        let css = mode.css.trim().toLowerCase();
+        if (token.type === 'color') css = formatColor(css, 'hex');
+        if (/^(#[0-9a-f]{6}|#[0-9a-f]{8}|-?\d+(\.\d+)?px)$/.test(css) && !byValue.has(css)) {
+          byValue.set(css, token.id);
+        }
       }
     }
   }
-
   const found = new Set<string>();
   for (const path of options.paths) {
-    const isFile = await stat(resolve(options.cwd, path)).then((info) => info.isFile());
-    const literal = convertPathToPattern(path);
-    const pattern = isFile ? literal : `${literal.replace(/\/+$/, '')}/**/*.{${EXTENSIONS}}`;
-    for (const file of await glob(pattern, { cwd: options.cwd, absolute: true, ignore: IGNORE })) {
-      found.add(file);
+    try {
+      const absolute = resolve(options.cwd, path);
+      const info = impact ? await lstat(absolute) : await stat(absolute);
+      if (impact && !info.isFile() && !info.isDirectory()) {
+        impact.unavailable.push(relative(options.cwd, absolute));
+        continue;
+      }
+      const isFile = info.isFile();
+      const literal = convertPathToPattern(path);
+      const pattern = isFile
+        ? literal
+        : `${literal.replace(/\/+$/, '')}/**/*.{${USAGE_EXTENSIONS}}`;
+      const matches = await glob(pattern, {
+        cwd: options.cwd,
+        absolute: true,
+        ignore: USAGE_IGNORE,
+        followSymbolicLinks: !impact,
+      });
+      if (impact && isFile && !matches.length && !impact.exclude.includes(absolute))
+        impact.unavailable.push(relative(options.cwd, absolute));
+      for (const file of matches) {
+        if (impact?.exclude.some((root) => file === root || file.startsWith(root + sep))) continue;
+        found.add(file);
+      }
+    } catch (error) {
+      if (!impact) throw error;
+      impact.unavailable.push(relative(options.cwd, resolve(options.cwd, path)));
     }
   }
 
   const uses = new Map<string, { uses: number; files: Set<string> }>();
   const hardcoded: UsageReport['hardcoded'] = [];
   const files = [...found];
+  if (impact) files.sort();
   for (let start = 0; start < files.length; start += 32) {
     const batch = files.slice(start, start + 32);
-    const texts = await Promise.all(batch.map((file) => readFile(file, 'utf8')));
+    const texts = await Promise.all(
+      batch.map((file) =>
+        readFile(file, 'utf8').catch((error) => {
+          if (!impact) throw error;
+          impact.unavailable.push(relative(options.cwd, file));
+          found.delete(file);
+          return '';
+        })
+      )
+    );
     for (const [offset, file] of batch.entries()) {
       const name = relative(options.cwd, file);
-      const code = texts[offset].replace(/\/\*[\s\S]*?\*\//g, (comment) =>
-        comment.replace(/[^\n]/g, ' ')
+      const code = texts[offset].replace(
+        /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\//g,
+        (comment) => (!comment.startsWith('/*') ? comment : comment.replace(/[^\n]/g, ' '))
       );
       for (const [index, line] of code.split('\n').entries()) {
+        if (impact && /^\s*\/\//.test(line)) continue;
         for (const match of line.matchAll(/--[\w\u0080-\u{10ffff}-]+/gu)) {
           const id = byVar.get(match[0]);
           if (!id || /^\s*:/.test(line.slice(match.index + match[0].length))) continue;
+          impact?.locations.push({ id, variable: match[0], file: name, line: index + 1 });
           const entry = uses.get(id) ?? { uses: 0, files: new Set<string>() };
           entry.uses += 1;
           entry.files.add(file);
@@ -108,6 +176,7 @@ export async function scanUsage(
           if (NOT_A_COLOR.test(line.slice(0, match.index))) continue;
           let value = match[0].toLowerCase();
           if (value.length <= 5) value = `#${[...value.slice(1)].map((c) => c + c).join('')}`;
+          if (impact && !byValue.has(value)) continue;
           hardcoded.push({
             file: name,
             line: index + 1,

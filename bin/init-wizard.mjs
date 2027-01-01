@@ -10,7 +10,7 @@ const TEXT = {
   ru: {
     intro: 'tokenbook — новый проект',
     hint: 'Выберите настройки проекта. Нажмите Enter, чтобы оставить предложенное значение.',
-    step: (n, total, title) => `Шаг ${n} из ${total} · ${title}`,
+    step: (n, total, title) => `Шаг ${n} из ${total}. ${title}`,
     language: 'Язык сайта',
     languages: ['Русский', 'English'],
     secondTitle: 'Второй язык',
@@ -67,7 +67,7 @@ const TEXT = {
   en: {
     intro: 'tokenbook — new project',
     hint: 'Choose your project settings. Press Enter to keep the default.',
-    step: (n, total, title) => `Step ${n} of ${total} · ${title}`,
+    step: (n, total, title) => `Step ${n} of ${total}. ${title}`,
     language: 'Site language',
     languages: ['Русский', 'English'],
     secondTitle: 'Second language',

@@ -108,6 +108,21 @@ export async function readTokenSources(
   );
 }
 
+export function themeEntries(config: ResolvedConfig) {
+  const entries = Object.entries(config.themes ?? {});
+  // JS перечисляет индексные ключи раньше строковых, даже если база записана первой.
+  const base = entries.findIndex(([, files]) => files.length === 0);
+  if (
+    base > 0 &&
+    entries
+      .slice(0, base)
+      .every(([name]) => /^(0|[1-9]\d*)$/.test(name) && Number(name) < 2 ** 32 - 1)
+  ) {
+    entries.unshift(...entries.splice(base, 1));
+  }
+  return entries;
+}
+
 export async function* tokenLayers(
   config: ResolvedConfig,
   readTokenFile?: (file: string) => Promise<string>,
@@ -122,11 +137,13 @@ export async function* tokenLayers(
     resolveFiles
   );
   const base = mergeTokenFiles(baseFiles);
-  const themes = Object.entries(config.themes ?? {});
-  if (themes.length === 0) {
-    yield { mode: DEFAULT_MODE, tree: base, base, theme: undefined, files: baseFiles };
-  }
+  const themes = themeEntries(config);
+  if (!themes.length) themes.push([DEFAULT_MODE, []]);
   for (const [mode, patterns] of themes) {
+    if (mode === themes[0][0] && patterns.length === 0) {
+      yield { mode, tree: base, base, theme: undefined, files: baseFiles };
+      continue;
+    }
     const themeFiles = await readTokenSources(
       patterns,
       config.rootDir,

@@ -13,7 +13,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { glob } from 'tinyglobby';
 import {
@@ -58,7 +58,7 @@ import {
 import { projectRoot, readProjectSnapshot, withProjectLock } from './project-lock.ts';
 import { outside, relativePath } from './project-paths.ts';
 import { DEFAULT_RULES, OVERVIEW_RULE, replaceReferences, ruleFiles } from './rules.ts';
-import { parseInput, valueInput, type ValueInput } from './token-input.ts';
+import { parseInput, TokenInputError, valueInput, type ValueInput } from './token-input.ts';
 import { modelTokens } from './tree.ts';
 import type { ResolvedConfig, TokenbookConfig, TokenDiff } from './types.ts';
 
@@ -220,15 +220,15 @@ async function ruleTarget(source: string | TokenbookConfig, key: string, cwd?: s
   if (!RULE_KEY.test(key)) throw new Error(`Invalid rule key: ${key}`);
   const config = await loadConfig(source, cwd);
   const existing = (await ruleFiles(config)).get(key);
-  if (existing) return { rootDir: config.rootDir, file: existing, exists: true };
+  if (existing) return { config, file: existing, exists: true };
   const [pattern = DEFAULT_RULES[0]] = config.rules ?? DEFAULT_RULES;
   const folder = /^((?:[^*?[\]{}!]+\/)?)\*\.md$/i.exec(pattern)?.[1];
   if (folder === undefined) {
     throw new Error(`Cannot create a rule file: pattern ${pattern} is not a plain folder/*.md`);
   }
-  const file = resolve(config.rootDir, folder, `${key}.md`);
+  const file = resolve(config.rootDir, folder, key + extname(pattern));
   if (outside(relative(config.rootDir, file))) throw new Error(`Invalid rule key: ${key}`);
-  return { rootDir: config.rootDir, file, exists: false };
+  return { config, file, exists: false };
 }
 
 export async function readRule(
@@ -236,11 +236,11 @@ export async function readRule(
   key: string,
   cwd?: string
 ): Promise<RuleData> {
-  const { rootDir, file, exists } = await ruleTarget(source, key, cwd);
+  const { config, file, exists } = await ruleTarget(source, key, cwd);
   return {
     content: exists ? await readFile(file, 'utf8') : '',
     exists,
-    file: relativePath(rootDir, file),
+    file: relativePath(config.rootDir, file),
   };
 }
 
@@ -253,10 +253,20 @@ export async function writeRule(
   expected?: RuleData
 ): Promise<{ file: string; created: boolean }> {
   return withProjectLock(projectRoot(source, cwd), async () => {
-    const { rootDir, file } = await ruleTarget(source, key, cwd);
-    const path = relativePath(rootDir, file);
+    const { config, file, exists } = await ruleTarget(source, key, cwd);
+    const path = relativePath(config.rootDir, file);
     const after = content.trim() === '' ? '' : `${content.trimEnd()}\n`;
     const change = await planProjectChange(file, after);
+    if (!exists && (after !== '' || change.before !== null)) {
+      const planned = await projectTokenFiles([change]);
+      if ((await planned.resolveRuleFiles(config)).get(key) !== file) {
+        throw new Error(
+          config.locale === 'ru'
+            ? `Настройка rules скрывает файл ${path}. Включите его в rules и повторите сохранение.`
+            : `The rules setting excludes ${path}. Include the file in rules and save again.`
+        );
+      }
+    }
     if (
       expected &&
       (expected.file !== path || change.before !== (expected.exists ? expected.content : null))
@@ -371,6 +381,8 @@ const tokenRevision = (found: Located[], metadata?: RawToken) =>
       ])
     )
     .digest('hex');
+
+export class MissingTokenError extends Error {}
 
 export class TokenRevisionError extends Error {
   constructor() {
@@ -510,7 +522,9 @@ async function locateToken(
     });
   }
   if (required && found.length === 0)
-    throw new Error(`No direct definition of ${id}. Edit its source group in the JSON file.`);
+    throw new MissingTokenError(
+      `No direct definition of ${id}. Edit its source group in the JSON file.`
+    );
   const metadata = documents?.findLast(({ tokens }) => tokens?.has(id))?.tokens?.get(id);
   return { editable, path, found, metadata };
 }
@@ -573,12 +587,33 @@ export async function updateToken(
   );
 }
 
+type Review = (
+  batch: Parameters<typeof commitProjectFiles>[0],
+  before: Awaited<ReturnType<typeof buildModel>>,
+  after: Awaited<ReturnType<typeof buildModel>>,
+  journal?: string
+) => Promise<boolean>;
+
+export async function reviewTokenEdit(
+  file: string,
+  id: string,
+  type: string,
+  change: Pick<TokenChange, 'name' | 'values'> | null,
+  review: Review
+) {
+  return withProjectLock(projectRoot(file), async () => {
+    if (change === null) await deleteTokenFiles(file, id, undefined, undefined, review);
+    else await updateTokenFiles(file, id, type, change, undefined, review);
+  });
+}
+
 async function updateTokenFiles(
   source: string | TokenbookConfig,
   id: string,
   type: string,
   change: TokenChange,
-  cwd?: string
+  cwd?: string,
+  review?: Review
 ): Promise<{ id: string }> {
   const { name, values = {}, description, deprecated, revision } = change;
   if (name !== undefined && (typeof name !== 'string' || !TOKEN_NAME.test(name))) {
@@ -669,7 +704,7 @@ async function updateTokenFiles(
   }
 
   // Переименование: ключ меняется в каждом файле токена, а ссылки `{id}` — во всех файлах проекта.
-  let ruleFile: string | undefined;
+  const ruleMoves: { from: string; to: string }[] = [];
   const renamed = name !== undefined && name !== path.at(-1) ? [...path.slice(0, -1), name] : null;
   const renamedByMode = new Map<string, Set<string>>();
   if (renamed && found.some((item) => item.at.at(-1) === '$root')) {
@@ -695,7 +730,6 @@ async function updateTokenFiles(
       locations.set(item.at, renamedKey);
       edit(item.file, (current) => renameMember(current, item.at, renamedKey));
     }
-    ruleFile = (await ruleFiles(config)).get(id);
     const target = renamed.join('.');
     const tokenIds = new Map<string, number>();
     const inheritedIds = new Map<string, number>();
@@ -719,23 +753,47 @@ async function updateTokenFiles(
         }
       }
     }
-    if (
-      ruleFile &&
-      basename(ruleFile) === `${id}.md` &&
-      ([...tokenIds.keys()].some(
-        (token) => token.startsWith(`${id}.`) || token.startsWith(`${target}.`)
-      ) ||
-        config.sections?.some((section) => section?.id === id || section?.id === target))
-    ) {
-      throw new Error(
-        `Renaming ${id} would change which tokens use ${relativePath(rootDir, ruleFile)}. Move or split the rule first.`
-      );
-    }
     const renamedIds = new Map([[id, target]]);
     for (const [inherited, count] of inheritedIds) {
       const next = [...inherited.split('.').slice(0, -1), name].join('.');
       // Локальное переопределение в другой теме или токен с новым именем могут менять смысл ссылки.
       if (tokenIds.get(inherited) === count && !tokenIds.has(next)) renamedIds.set(inherited, next);
+    }
+    const rules = await ruleFiles(config);
+    for (const [key, file] of rules) {
+      if (key === OVERVIEW_RULE) continue;
+      const updated = renamedIds.get(key);
+      if (!updated && inheritedIds.has(key)) {
+        throw new Error(
+          config.locale === 'ru'
+            ? `Нельзя перенести правило ${key} для всех тем. Проверьте переопределения и совпадения имён.`
+            : `Cannot move the rule for ${key} across all themes. Check for overrides and conflicting token names.`
+        );
+      }
+      if (!updated || !/^\.md$/i.test(extname(file))) continue;
+      if (updated === OVERVIEW_RULE) {
+        const rulePath = relativePath(rootDir, file);
+        throw new Error(
+          config.locale === 'ru'
+            ? `При переименовании в index правило ${rulePath} станет общим для проекта. Выберите другое имя или перенесите правило.`
+            : `Renaming this token to index would make ${rulePath} the project overview. Choose another name or move the rule.`
+        );
+      }
+      if (
+        [...tokenIds.keys()].some(
+          (token) => token.startsWith(`${key}.`) || token.startsWith(`${updated}.`)
+        ) ||
+        config.sections?.some((section) => section?.id === key || section?.id === updated)
+      ) {
+        throw new Error(
+          `Renaming ${key} would change which tokens use ${relativePath(rootDir, file)}. Move or split the rule first.`
+        );
+      }
+      const existing = rules.get(updated);
+      if (existing) {
+        throw new Error(`A rule already exists at ${relativePath(rootDir, existing)}`);
+      }
+      ruleMoves.push({ from: file, to: join(dirname(file), updated + extname(file)) });
     }
     const replaceAlias = (reference: string) => {
       const segments = reference
@@ -748,6 +806,11 @@ async function updateTokenFiles(
     };
     const refs = [
       ['designMd', 'primary'],
+      ...Object.keys(config.figmaIds ?? {}).map((key) => ['figmaIds', key]),
+      ...(config.roles ?? []).flatMap((rule, index) => [
+        ['roles', String(index), 'token'],
+        ...rule.allowed.map((_, i) => ['roles', String(index), 'allowed', String(i)]),
+      ]),
       ...Object.keys(config.themeSurface ?? {}).map((mode) => ['themeSurface', mode]),
       ...(Array.isArray(config.contrast) ? config.contrast : []).flatMap((_, index) =>
         ['text', 'background'].map((key) => ['contrast', String(index), key])
@@ -788,6 +851,16 @@ async function updateTokenFiles(
       }
       return updated ? [{ path, value: alias ? `{${updated}}` : updated }] : [];
     });
+    for (const rule of ruleMoves) {
+      for (const [index, pattern] of (config.rules ?? []).entries()) {
+        if (resolve(rootDir, pattern) === rule.from) {
+          refs.push({
+            path: ['rules', String(index)],
+            value: pattern.slice(0, -basename(rule.from).length) + basename(rule.to),
+          });
+        }
+      }
+    }
     if (refs.length) {
       if (!configFile) {
         throw new Error(
@@ -864,11 +937,6 @@ async function updateTokenFiles(
     }
   }
 
-  // Файл правила токена называется по его id — переименовываем вместе с токеном.
-  const moved =
-    renamed && ruleFile && basename(ruleFile) === `${id}.md`
-      ? join(dirname(ruleFile), `${renamed.join('.')}.md`)
-      : null;
   const target = renamed?.join('.');
   await saveTokenFiles(
     editable,
@@ -940,7 +1008,8 @@ async function updateTokenFiles(
         }
       }
     },
-    moved && ruleFile ? { from: ruleFile, to: moved } : undefined
+    ruleMoves,
+    review
   );
   return { id: target ?? id };
 }
@@ -959,7 +1028,8 @@ async function saveTokenFiles(
     readTokenFile: (file: string) => Promise<string>,
     before: Awaited<ReturnType<typeof buildModel>>
   ) => void | Promise<void>,
-  rule?: { from: string; to: string }
+  ruleMoves: { from: string; to: string }[] = [],
+  review?: Review
 ) {
   const changed = [...next.keys()].filter((file) => next.get(file) !== original.get(file));
   if (changed.length === 0) return;
@@ -982,6 +1052,7 @@ async function saveTokenFiles(
   }
   const before = await buildModel(config, {
     ...editModelOptions,
+    includeReferences: !!review,
     readTokenFile: async (file) => (await readSnapshot(file)).text,
   });
   for (const [file, text] of original) {
@@ -990,6 +1061,7 @@ async function saveTokenFiles(
   const writes = new Map<string, { before: string; after: string }>();
   for (const file of changed) {
     const { target } = await readSnapshot(file);
+    if (review && target !== file) throw new Error('Review symbolic links manually.');
     const text = next.get(file)!;
     const contents = {
       before: original.get(file)!,
@@ -1013,6 +1085,7 @@ async function saveTokenFiles(
   const { readTokenFile, resolveTokenFiles } = projected;
   const after = await buildModel(afterConfig, {
     ...editModelOptions,
+    includeReferences: !!review,
     readTokenFile,
     resolveTokenFiles,
   });
@@ -1043,9 +1116,6 @@ async function saveTokenFiles(
     }
   }
 
-  const ruleConflict = rule
-    ? `A rule already exists at ${relativePath(config.rootDir, rule.to)}`
-    : '';
   const connected = await resolveEditable(config, config.rootDir);
   const tokenFiles = (list: Resolved['files']) =>
     [...list].filter(([, kind]) => kind === 'tokens' || kind === 'themes');
@@ -1058,10 +1128,10 @@ async function saveTokenFiles(
     );
   }
   const batch: Parameters<typeof commitProjectFiles>[0] = [...changes];
-  if (rule) {
+  for (const rule of ruleMoves) {
     await lstat(rule.to).then(
       () => {
-        throw new Error(ruleConflict);
+        throw new Error(`A rule already exists at ${relativePath(config.rootDir, rule.to)}`);
       },
       (error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
@@ -1090,8 +1160,26 @@ async function saveTokenFiles(
       { file: rule.from, target: join(parent, basename(rule.from)), before, after: null }
     );
   }
+  if (ruleMoves.length) {
+    // Проверяем все пути после переноса с учётом обновлённых шаблонов и исключений.
+    const planned = await projectTokenFiles(
+      ruleMoves.flatMap(({ from, to }) => [
+        { file: from, before: '', after: null },
+        { file: to, before: null, after: '' },
+      ])
+    );
+    const rules = await planned.resolveRuleFiles(afterConfig);
+    for (const { to } of ruleMoves) {
+      if (rules.get(basename(to, extname(to))) !== to) {
+        throw new Error(
+          `The rules patterns would hide ${relativePath(config.rootDir, to)}. Update rules in the config before renaming the token.`
+        );
+      }
+    }
+  }
   const journal = changelogChange(config.rootDir, diff);
   if (journal) batch.push(journal);
+  if (review && !(await review(batch, before, after, journal?.file))) return;
 
   await commitProjectFiles(batch, {
     verifyBefore: async () => {
@@ -1157,7 +1245,7 @@ async function createTokenFile(
     modelTokens(before).some(({ token }) => token.id === id) ||
     (await tokenExists(config, id, rootDir))
   ) {
-    throw new Error(`Token already exists: ${id}`);
+    throw new TokenInputError('token-exists', `Token already exists: ${id}`);
   }
 
   const text = await readFile(file, 'utf8');
@@ -1238,7 +1326,8 @@ async function deleteTokenFiles(
   source: string | TokenbookConfig,
   id: string,
   cwd?: string,
-  revision?: string
+  revision?: string,
+  review?: Review
 ): Promise<void> {
   const { editable, found, metadata } = await locateToken(source, id, cwd, {
     withTypes: revision !== undefined,
@@ -1251,74 +1340,88 @@ async function deleteTokenFiles(
   const next = new Map(
     found.map(({ file, text, at }) => [file, removeMember(text, at.slice(0, -1), at.at(-1)!)])
   );
-  await saveTokenFiles(editable, original, next, async (diff, after, config, readFile) => {
-    const usesId = (ref: unknown) => typeof ref === 'string' && configTokenReference(ref) === id;
-    if (Object.values(config.themeSurface ?? {}).some(usesId)) {
-      throw new Error(
-        `${id} is a theme background. Choose a different background in Settings first.`
-      );
-    }
-    if (
-      Array.isArray(config.contrast) &&
-      config.contrast.some((pair) => isPair(pair) && (usesId(pair.text) || usesId(pair.background)))
-    ) {
-      throw new Error(
-        `${id} is used in a contrast pair. Update contrast in tokenbook.config.json first.`
-      );
-    }
-    if (config.designMd?.primary === id) {
-      throw new Error(
-        `${id} is the primary color in DESIGN.md. Update designMd.primary in tokenbook.config.json first.`
-      );
-    }
-    if (
-      diff.removed.length !== 1 ||
-      diff.removed[0].id !== id ||
-      diff.added.length ||
-      diff.changed.length
-    ) {
-      throw new Error(
-        `Cannot remove only ${id}. Check inherited tokens and references in the source files.`
-      );
-    }
-    const remaining = modelTokens(after);
-    for (const entry of config.code ?? []) {
-      for (const ref of entry.tokens ?? []) {
-        if (
-          (id === ref || id.startsWith(`${ref}.`)) &&
-          !remaining.some(({ token }) => token.id === ref || token.id.startsWith(`${ref}.`))
-        ) {
-          throw new Error(
-            `${id} is the last token matching ${ref} in code (${entry.label}). Update code in tokenbook.config.json first.`
-          );
-        }
-      }
-    }
-    const rules = await ruleFiles(config);
-    for (const [key, file] of rules) {
+  await saveTokenFiles(
+    editable,
+    original,
+    next,
+    async (diff, after, config, readFile) => {
       if (
-        key !== OVERVIEW_RULE &&
-        (id === key || id.startsWith(`${key}.`)) &&
-        !after.sections.some((section) => section.id === key) &&
-        !remaining.some(({ token }) => token.id === key || token.id.startsWith(`${key}.`)) &&
-        !(config.sections ?? []).some((section) => section?.id === key)
-      ) {
+        Object.values(config.figmaIds ?? {}).includes(id) ||
+        config.roles?.some((rule) => rule.token === id || rule.allowed.includes(id))
+      )
+        throw new Error('Update roles or figmaIds before removing ' + id);
+      const usesId = (ref: unknown) => typeof ref === 'string' && configTokenReference(ref) === id;
+      if (Object.values(config.themeSurface ?? {}).some(usesId)) {
         throw new Error(
-          `${id} is the last token covered by ${relativePath(config.rootDir, file)}. Move or remove the rule first.`
+          `${id} is a theme background. Choose a different background in Settings first.`
         );
       }
-    }
-    for (const file of new Set([...rules.values(), ...(await pageFiles(config))])) {
-      replaceReferences(await readFile(file), (reference) => {
-        if (reference === id) {
+      if (
+        Array.isArray(config.contrast) &&
+        config.contrast.some(
+          (pair) => isPair(pair) && (usesId(pair.text) || usesId(pair.background))
+        )
+      ) {
+        throw new Error(
+          `${id} is used in a contrast pair. Update contrast in tokenbook.config.json first.`
+        );
+      }
+      if (config.designMd?.primary === id) {
+        throw new Error(
+          `${id} is the primary color in DESIGN.md. Update designMd.primary in tokenbook.config.json first.`
+        );
+      }
+      if (
+        diff.removed.length !== 1 ||
+        diff.removed[0].id !== id ||
+        diff.added.length ||
+        diff.changed.length
+      ) {
+        throw new Error(
+          `Cannot remove only ${id}. Check inherited tokens and references in the source files.`
+        );
+      }
+      const remaining = modelTokens(after);
+      for (const entry of config.code ?? []) {
+        for (const ref of entry.tokens ?? []) {
+          if (
+            (id === ref || id.startsWith(`${ref}.`)) &&
+            !remaining.some(({ token }) => token.id === ref || token.id.startsWith(`${ref}.`))
+          ) {
+            throw new Error(
+              `${id} is the last token matching ${ref} in code (${entry.label}). Update code in tokenbook.config.json first.`
+            );
+          }
+        }
+      }
+      const rules = await ruleFiles(config);
+      for (const [key, file] of rules) {
+        if (
+          key !== OVERVIEW_RULE &&
+          (id === key || id.startsWith(`${key}.`)) &&
+          !after.sections.some((section) => section.id === key) &&
+          !remaining.some(({ token }) => token.id === key || token.id.startsWith(`${key}.`)) &&
+          !(config.sections ?? []).some((section) => section?.id === key)
+        ) {
           throw new Error(
-            `${id} is referenced in ${relativePath(config.rootDir, file)}. Replace the link first.`
+            `${id} is the last token covered by ${relativePath(config.rootDir, file)}. Move or remove the rule first.`
           );
         }
-        return null;
-      });
-    }
-  });
+      }
+      for (const file of new Set([...rules.values(), ...(await pageFiles(config))])) {
+        replaceReferences(await readFile(file), (reference) => {
+          if (reference === id) {
+            throw new Error(
+              `${id} is referenced in ${relativePath(config.rootDir, file)}. Replace the link first.`
+            );
+          }
+          return null;
+        });
+      }
+    },
+    undefined,
+    review
+  );
 }
 
 /** Есть ли токен с таким id в файлах (для проверки имени при переименовании). */

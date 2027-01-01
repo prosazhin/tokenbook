@@ -82,6 +82,7 @@ export const buildMenu = (model: TokenbookModel, edit: boolean, t: Messages, rou
   const top: MenuItem[] = [
     { title: t.overview },
     ...model.pages.map((page) => ({ id: page.id, title: page.title })),
+    ...(edit && model.count === 0 ? [{ id: TOKENS, title: t.styles }] : []),
   ];
   const styles: MenuItem[] = model.sections.map((section) => ({
     id: section.id,
@@ -113,7 +114,7 @@ export const buildMenu = (model: TokenbookModel, edit: boolean, t: Messages, rou
     ...(model.publish.agents || edit
       ? [{ id: AGENTS, title: t.forAgents, unpublished: !model.publish.agents }]
       : []),
-    ...(model.changelog.length > 0
+    ...(edit || model.hasImpact || model.changelog.length > 0
       ? [{ id: CHANGELOG, title: t.changelog, unpublished: !model.publish.changelog }]
       : []),
   ];
@@ -246,35 +247,40 @@ const Sidebar = ({ model, active, search, route, chrome, edit = false, t }: Side
 
   return (
     <>
-      {chrome && (
-        <div className='tb:desktop:hidden tb:mb-16 tb:flex tb:items-center tb:justify-between tb:gap-x-12'>
-          <Brand
-            model={model}
-            route={route}
-          />
+      {(chrome || searchBox) && (
+        <div className='tb:desktop:hidden tb:mb-12 tb:flex tb:items-center tb:justify-between tb:gap-x-12'>
+          {chrome && (
+            <Brand
+              model={model}
+              route={route}
+            />
+          )}
+          {searchBox && (
+            <div className={chrome ? 'tb:w-128 tb:shrink-0' : 'tb:w-full'}>{searchBox}</div>
+          )}
         </div>
       )}
-      {searchBox && <div className='tb:desktop:hidden tb:mb-12'>{searchBox}</div>}
-      <NavRibbon label={t.sections}>
-        <ul className='tb:flex tb:w-max tb:gap-x-6 tb:pr-24'>
-          {items.map((item) => (
-            <li key={item.href ?? item.id ?? 'overview'}>
-              <Link
-                href={item.href ?? href(route, item.id)}
-                className={itemClass(item.id === active)}
-                aria-current={item.id === active ? 'page' : undefined}
-              >
-                {item.title}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </NavRibbon>
-      {settings && (
-        <div className='tb:desktop:hidden tb:border-secondary-200 tb:-mt-4 tb:mb-20 tb:border-t tb:pt-12'>
-          {settings}
-        </div>
-      )}
+      <NavRibbon
+        label={t.sections}
+        items={items.map((item) => ({
+          title:
+            item.href === `${href(route, HELP)}#${TOKENS}`
+              ? `${getHelpMessages(model.locale).title} · ${item.title}`
+              : item.title,
+          href: item.href ?? href(route, item.id),
+          current: !item.href && item.id === active,
+          anchor: item.href?.startsWith(`${href(route, active)}#`) ? item.id : undefined,
+          groups: active === TOKENS ? item.sub?.map(({ id }) => id) : undefined,
+        }))}
+      />
+      {chrome &&
+        (chrome.locales.length > 1 ||
+          model.versions.length > 1 ||
+          (model.site.theme && model.modes.length > 1)) && (
+          <div className='tb:desktop:hidden tb:border-secondary-200 tb:-mt-12 tb:mb-12 tb:border-t tb:pt-4'>
+            {settings}
+          </div>
+        )}
 
       {/* Колонка на всю высоту окна: логотип и поиск сверху, ниже прокручивается меню, за ним язык, тема и ссылки. */}
       <nav
@@ -293,13 +299,15 @@ const Sidebar = ({ model, active, search, route, chrome, edit = false, t }: Side
         <div className='tb-scroll-y tb:-mx-4 tb:-mt-4 tb:min-h-0 tb:flex-1 tb:overflow-y-auto tb:overscroll-contain tb:px-4 tb:pt-4'>
           <div className='tb:flex tb:flex-col tb:gap-y-4 tb:pb-24'>
             {menu.top.map(renderItem)}
-            <NavGroup
-              title={t.styles}
-              active={active === TOKENS}
-              href={href(route, TOKENS)}
-            >
-              {anchorMenu(menu.styles, TOKENS)}
-            </NavGroup>
+            {menu.styles.length > 0 && (
+              <NavGroup
+                title={t.styles}
+                active={active === TOKENS}
+                href={href(route, TOKENS)}
+              >
+                {anchorMenu(menu.styles, TOKENS)}
+              </NavGroup>
+            )}
             {menu.bottom.map(renderItem)}
             {(menu.settings.length > 0 || settings) && (
               <div className='tb:border-secondary-200 tb:mt-12 tb:flex tb:flex-col tb:gap-y-4 tb:border-t tb:pt-16'>

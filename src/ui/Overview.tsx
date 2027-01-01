@@ -14,8 +14,9 @@ import { allTokens } from '../core/tree.ts';
 import type { SectionModel, TokenbookModel, TokenModel } from '../core/types.ts';
 import { modeTitle, type Messages } from '../i18n.ts';
 import { getAuditMessages } from '../i18n-audit.ts';
+import { getEditMessages } from '../i18n-edit.ts';
 import { getHelpMessages } from '../i18n-help.ts';
-import { AGENTS, AUDIT, CHANGELOG, CSS, HELP, href, RULES, SETTINGS } from './Sidebar.tsx';
+import { AGENTS, AUDIT, CHANGELOG, CSS, HELP, href, RULES, SETTINGS, TOKENS } from './Sidebar.tsx';
 import LinkButton from './LinkButton.tsx';
 import StatCards from './StatCards.tsx';
 import { auditEntries, auditScore, auditTokens } from '../core/audit.ts';
@@ -281,7 +282,7 @@ const BlockTitle = ({ children }: { children: string }) => (
 
 const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
   const guides = [
-    ...(model.publish.css || model.preview
+    ...(model.count > 0 && (model.publish.css || model.preview)
       ? [
           {
             id: CSS,
@@ -317,7 +318,7 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
           },
         ]
       : []),
-    ...(model.changelog.length > 0
+    ...(model.preview || model.hasImpact || model.changelog.length > 0
       ? [
           {
             id: CHANGELOG,
@@ -361,7 +362,7 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
   const auditInfos = audits.filter((entry) => entry.level === 'info').length;
   return (
     <div className='tb:flex tb:flex-col tb:gap-y-48'>
-      <header className='tb:flex tb:flex-col tb:gap-y-16'>
+      <header className='tb:flex tb:flex-col tb:gap-y-16 tb:wrap-anywhere'>
         <h1 className='tb:text-h32 tb:desktop:text-h48 tb:text-text-primary tb:tracking-[-0.02em]'>
           {model.title}
         </h1>
@@ -385,6 +386,15 @@ const Overview = ({ model, route, locales = [], t }: OverviewProps) => {
             {model.count}
           </Badge>
         </h2>
+        {model.preview && model.count === 0 && (
+          <LinkButton
+            href={`${href(route, TOKENS)}?new-token=1`}
+            size='s'
+            color='primary'
+          >
+            {getEditMessages(model).edit.tokenCreate}
+          </LinkButton>
+        )}
         <ul className={gridClass}>
           {model.sections.map((section) => (
             <li key={section.id}>

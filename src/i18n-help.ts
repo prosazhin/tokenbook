@@ -1,7 +1,12 @@
+import de from './locales/help-de.ts';
+import es from './locales/help-es.ts';
+import fr from './locales/help-fr.ts';
+import pt from './locales/help-pt.ts';
+import zh from './locales/help-zh.ts';
 import type { Locale } from './core/types.ts';
 
 // Тексты раздела «Помощь» (только `tokenbook dev`): отдельно от i18n.ts и i18n-edit.ts, чтобы не попадать в статичный сайт
-// и в шаблон перевода. Есть русский и английский; другие языки показывают английский.
+// и в шаблон перевода.
 // Писать в инфостиле (см. AGENTS.md): коротко, по делу, без технических подробностей.
 
 /** Темы помощи: якоря на одной странице, `/help#<id>`. */
@@ -11,6 +16,7 @@ export type HelpTopicId = (typeof HELP_TOPICS)[number];
 export interface HelpBlock {
   /** Якорь: на блок можно сослаться из любого места, `/help#audit-cvd`. */
   id: string;
+  related?: { topic: HelpTopicId; block: string; label: string };
   title: string;
   /** Абзацы; `код` в обратных кавычках. */
   text?: string[];
@@ -28,7 +34,7 @@ export interface HelpTopic {
   blocks: HelpBlock[];
 }
 
-const dictionary = {
+const builtIn = {
   ru: {
     title: 'Помощь',
     breadcrumbs: 'Вы здесь',
@@ -51,6 +57,21 @@ const dictionary = {
             ],
           },
           {
+            id: 'sources',
+            title: 'Как выбрать источник токенов',
+            list: [
+              'Выберите «Стартовый набор». Укажите цвет в HEX и решите, нужна ли тёмная тема. Если появится кнопка «Создать набор», нажмите её.',
+              'Откройте «Файлы проекта». Выберите найденные файлы или введите путь, например `design/*.json`. Нажмите «Подключить». Tokenbook удалит неизменённые файлы стартового набора.',
+              'В «Figma или Tokens Studio» проверьте результат импорта и нажмите «Записать файлы». Если записали их отдельно, подключите через «Файлы проекта».',
+              'Выберите «Стили в коде». Укажите папки и нажмите «Найти значения». Проверьте список. Нажмите «Создать токены», чтобы записать значения в `tokens/extracted.json`.',
+            ],
+            related: {
+              topic: 'tokens',
+              block: 'import',
+              label: 'Как проверить и записать файлы при импорте',
+            },
+          },
+          {
             id: 'folders',
             title: 'Где хранятся данные',
             list: [
@@ -63,8 +84,9 @@ const dictionary = {
             id: 'result',
             title: 'Как найти токен',
             text: [
-              'Введите имя, CSS-переменную или значение в поиске. Для цвета или размера без точного совпадения посмотрите ближайшие варианты.',
-              'Откройте карточку, сравните значения по темам и скопируйте код. Стрелки ← и → открывают соседние карточки.',
+              'Нажмите `/`, Ctrl+K или ⌘K. Введите имя, CSS-переменную или значение. Если точного цвета или размера нет, посмотрите ближайшие варианты.',
+              'Выберите результат стрелками и нажмите Enter. В каталоге нажмите на плитку, чтобы открыть карточку.',
+              'Сравните значения по темам и скопируйте код из карточки. Клавиши ← и → открывают соседние карточки. Escape закрывает карточку.',
             ],
           },
           {
@@ -87,7 +109,8 @@ const dictionary = {
             text: [
               'На странице «Токены» нажмите «Создать токен». Укажите путь, например `space.card.gap`, тип, файл и значение.',
               'Для правки откройте карточку и нажмите «Редактировать». Базовое значение действует во всех темах, где у токена нет своего значения.',
-              'Перед удалением замените ссылки на токен в других токенах, правилах и на страницах. Кнопка «Удалить токен» удаляет его из базовых файлов и тем.',
+              'При переименовании Tokenbook обновит ссылки в токенах и правилах. Проверьте старое имя в коде проекта.',
+              'Перед удалением проверьте входящие ссылки. Например, если `legacyFill` ссылается на `fill`, сначала измените ссылку в `legacyFill`. Обновите правила и страницы. Кнопка «Удалить токен» удаляет токен из базы и всех тем.',
             ],
           },
           {
@@ -144,8 +167,9 @@ const dictionary = {
             title: 'Как импортировать токены',
             steps: [
               'В «Настройках» откройте «Импорт». Выберите формат, загрузите файл или вставьте его содержимое. Нажмите «Показать результат». Для прямого импорта нажмите «Получить из Figma».',
-              'Выберите папку и проверьте список файлов. Оставьте «Подключить к проекту» включённым, чтобы добавить файлы и темы в конфиг.',
-              'Нажмите «Записать файлы». Tokenbook пропустит существующие файлы. Чтобы получить новую копию, выберите другую папку и отключите подключение к проекту.',
+              'Если сменили папку, нажмите «Обновить результат». Проверьте, какие файлы Tokenbook создаст, а какие пропустит. Существующие файлы останутся без изменений.',
+              'Чтобы добавить файлы и темы в конфиг, оставьте «Подключить к проекту» включённым. Для отдельной копии выберите новую папку и выключите эту опцию.',
+              'Нажмите «Записать файлы». Проверьте результат и путь к файлам.',
             ],
           },
           {
@@ -193,6 +217,15 @@ const dictionary = {
 ## Нельзя
 
 - Не подставляйте цвет из палитры напрямую.`,
+          },
+          {
+            id: 'pages',
+            title: 'Как добавить страницу в меню',
+            steps: [
+              'Создайте `pages/usage.md`. Начните с заголовка `# Как пользоваться токенами`. Он появится в меню.',
+              'Для ссылки на карточку укажите имя токена в фигурных скобках, например `{color.text.primary}`.',
+              'Откройте «Настройки → Публикация → Страницы». Проверьте, что путь `pages/*.md` включает ваш файл. Сохраните изменения и проверьте ссылку на странице.',
+            ],
           },
         ],
       },
@@ -272,6 +305,7 @@ const dictionary = {
             text: [
               'В «Настройках» откройте «Аудит → Использование в коде». Укажите папки относительно конфига и сохраните настройки. Для разовой проверки запустите `npx tokenbook usage ./src`.',
               'Отчёт показывает ссылки на CSS-переменные, цвета в HEX и размеры в пикселях, совпадающие с токенами. Перед удалением токена проверьте, попали ли в поиск все нужные папки.',
+              'Если для `8px` отчёт предлагает `size.8`, откройте строку в коде и карточку токена. Проверьте, подходит ли он для этого свойства во всех темах.',
             ],
           },
           {
@@ -292,8 +326,54 @@ const dictionary = {
       },
       ai: {
         title: 'Для ИИ',
-        lead: 'Передайте помощнику ссылки на токены и правила или подключите его через MCP.',
+        lead: 'Подключите модель в настройках или передайте внешнему помощнику файлы контекста и доступ к MCP.',
         blocks: [
+          {
+            id: 'assistant',
+            title: 'Как подключить ИИ-помощника',
+            steps: [
+              'Откройте «Настройки → Для ИИ». В карточке помощника нажмите «Подключить ИИ». В окне «Настройки ИИ» выберите компанию.',
+              'Если ключа нет, нажмите «Получить ключ». Скопируйте шаблон строки из окна в `.env.local` рядом с `tokenbook.config.json`. Вставьте ключ после знака =. Исключите файл из Git. Ниже приведён пример для OpenAI.',
+              'Для своего сервера задайте `AI_BASE_URL` и `AI_API_KEY` вместе. Для локального достаточно `AI_BASE_URL=http://127.0.0.1:11434/v1`.',
+              'Сохраните файл и вернитесь в окно. «Ключ найден» означает, что редактор прочитал ключ. Список моделей загрузится автоматически, без данных проекта и генерации ответа.',
+              'Выберите модель. Если можно менять глубину рассуждений, ползунком выберите уровень или «Авто». В этом режиме помощник подбирает уровень по задаче.',
+              'Чтобы выключить рассуждения, выберите «Без рассуждений». Если этого пункта нет, попробуйте другую модель. Низкая глубина оставляет рассуждения включёнными.',
+              'Нажмите «Сохранить». Выбор проекта хранится в `.tokenbook/ai.json`. Чтобы изменить его, нажмите «Настроить» в карточке.',
+              'Если список недоступен, проверьте доступ и нажмите «Повторить». Сохранённая модель остаётся в списке. Доступ к каталогу не гарантирует, что модель ответит.',
+              'Выключите помощника переключателем в карточке. При выключении или смене компании переписка и черновик очищаются. Ключ останется в окружении. Включите помощника тем же переключателем, чтобы вернуться к сохранённой модели и глубине рассуждений.',
+            ],
+            code: 'OPENAI_API_KEY=your-openai-key',
+          },
+          {
+            id: 'assistant-chat',
+            title: 'Как сменить модель в чате',
+            text: [
+              'Нажмите «Спросить ИИ» в правом нижнем углу редактора. Введите вопрос или выберите пример по теме страницы. Перед отправкой его можно изменить.',
+              'Внизу поля ввода выберите модель той же компании. Если модель позволяет менять глубину рассуждений, выберите уровень в соседнем списке. Выбор действует со следующего сообщения. Настройки проекта не изменятся.',
+              'Если доступен один уровень, он фиксирован. «По умолчанию» означает, что глубину определяет провайдер. Если после смены модели появилась кнопка «Подтвердить», проверьте новый режим перед отправкой.',
+              'Введите до 4 000 символов. Enter отправляет вопрос, Shift+Enter добавляет строку. Во время ответа можно писать следующий вопрос. Остановка и повтор сохраняют черновик.',
+              '«Новый чат» очищает историю, черновик и прикреплённую тему и возвращает выбор проекта. Отменить правку из прежней переписки уже не получится.',
+            ],
+          },
+          {
+            id: 'assistant-data',
+            title: 'Какие данные получит модель',
+            text: [
+              'С вопросом уходят язык и тип экрана. Для вопросов о функциях помощник подбирает фрагмент встроенной справки. Ссылка под ответом открывает нужный раздел. Если вы указали токен, в запрос могут войти его значения.',
+              'Для работы с проектом помощник может добавить до восьми последних сообщений актуальной версии, выборку видимых токенов и правил, результаты аудита и выбранные изменения. Действуют настройки публикации и контекста.',
+              'При генерации описания или правила модель получает и черновик поля. Убедитесь, что эти данные можно передавать. Не вставляйте ключи в чат.',
+            ],
+          },
+          {
+            id: 'assistant-use',
+            title: 'Как проверить предложение',
+            steps: [
+              'В карточке токена нажмите «Спросить ИИ», в аудите — «Предложить исправление», в журнале — «Объяснить изменения». Проверьте вопрос и отправьте его. Крестик рядом с темой снимает прикрепление.',
+              'Если модель предложила значение, нажмите «Проверить правку». Сравните значения, зависимые токены и прогноз аудита. Файл пока не изменился.',
+              '«Применить правку» меняет одно определение. «Отменить правку» возвращает прежнее значение в том же чате, пока версия проекта не изменилась. При конфликте повторите запрос.',
+              'Описание и правило сначала вставьте в форму, отредактируйте и сохраните. Если вы меняете текст во время ожидания, помощник отменяет запрос.',
+            ],
+          },
           {
             id: 'files',
             title: 'Файлы для ИИ',
@@ -309,7 +389,8 @@ const dictionary = {
             title: 'Как обновить копии файлов',
             text: [
               'Редактор обновляет копии после сохранения токенов, правил, настроек и импорта. По умолчанию они лежат в папке сборки. Измените путь на странице «Контекст для ИИ» или на вкладке «Для ИИ» в настройках.',
-              'Если появилось предупреждение, правки уже сохранены. Проверьте путь и права на запись. Сохраните ручные правки отдельно, затем нажмите «Обновить копии». Кнопка перезаписывает выбранные файлы.',
+              'Если вы меняли исходники вне редактора, сохраните ручные правки в копиях отдельно. Нажмите «Обновить копии». Tokenbook перезапишет выбранные файлы. У каждого появится отметка «обновлён» или «без изменений».',
+              'Если редактор предупредил о сбое обновления, правки уже сохранены. Проверьте путь и права на запись. Повторите обновление.',
               'Для разовой выгрузки в другую папку выполните `npx tokenbook context --out docs-context`.',
             ],
           },
@@ -318,7 +399,8 @@ const dictionary = {
             title: 'Как подключить MCP',
             steps: [
               'Откройте «Настройки → Для ИИ → MCP-сервер». Включите сервер и выберите инструменты. Для локальной проверки запустите `npx tokenbook mcp --port 3100`.',
-              'В клиенте с поддержкой MCP по HTTP укажите адрес из терминала. Попросите помощника найти токен по цвету или сравнить контраст в двух темах.',
+              'Укажите адрес из терминала в клиенте с поддержкой MCP по HTTP. В редакторе откройте «Контекст для ИИ → MCP-сервер». Скопируйте запрос из блока «Что можно попросить» в клиент. Список зависит от выбранных инструментов.',
+              'Для работы с проектом раскройте сценарий в блоке «Задачи для агента». Чтобы запускать команды и сравнивать изменения с Git, агенту нужен доступ к локальному проекту.',
               'Для публикации выполните `npx tokenbook build`, затем `npx tokenbook start --port 8080` на сервере с Node.js. Оставьте на сервере конфиг и исходники. Если данные закрытые, ограничьте доступ на хостинге.',
             ],
           },
@@ -337,11 +419,23 @@ const dictionary = {
             ],
           },
           {
+            id: 'assistant',
+            title: 'ИИ-помощник',
+            text: [
+              'На вкладке «Для ИИ» подключите модель или измените настройки. Чат открывается кнопкой в правом нижнем углу редактора.',
+            ],
+            related: {
+              topic: 'ai',
+              block: 'assistant',
+              label: 'Как подключить и использовать помощника',
+            },
+          },
+          {
             id: 'generate',
             title: 'Как сохранить файлы стилей',
             steps: [
               'На странице «CSS» выберите форматы. На вкладках можно посмотреть содержимое файлов.',
-              'Укажите путь от папки с `tokenbook.config.json`, например `styles/tokens.css`. Для просмотра без записи оставьте путь пустым.',
+              'Укажите пути от папки с `tokenbook.config.json`. Например, `src/styles/tokens.swift` для SwiftUI и `src/styles/tokens.xml` для Android. Оставьте поле пустым для просмотра без записи.',
               'Нажмите «Сохранить» на странице «CSS», чтобы записать файлы. На вкладке «Публикация» в настройках сохраняются только форматы и пути.',
             ],
           },
@@ -372,7 +466,9 @@ const dictionary = {
             title: 'Как сохранить изменения',
             text: [
               'Нажмите «Сохранить». Если проверка нашла ошибку, исправьте указанное поле и повторите попытку.',
-              'Если файл изменился, пока вы его редактировали, Tokenbook отклонит сохранение. Скопируйте черновик, откройте форму заново и перенесите правки в актуальную версию.',
+              'Если файл изменился, раскройте «Сравнить с файлом». Чтобы отказаться от черновика и загрузить настройки с диска, нажмите «Сбросить».',
+              'Чтобы перенести правки в новую версию, нажмите «Продолжить с моими правками». Проверьте списки. Изменённый список заменит весь список из файла. Запись произойдёт только после нажатия «Сохранить».',
+              'Если сравнение недоступно, скопируйте черновик, откройте форму заново и перенесите правки.',
             ],
           },
           {
@@ -405,8 +501,30 @@ const dictionary = {
             title: 'Версии сайта и журнал изменений',
             text: [
               'Для каждой версии соберите сайт в свою папку. Например, `npx tokenbook build --base-path /v1.2.0 --out tokenbook-static-v1.2.0`. Разместите сборку по этому адресу и добавьте ссылку в «Настройки → Основное → Версии сайта».',
-              'Правка токенов в редакторе и импорт, изменивший токены сайта, добавляют записи в `tokenbook-changes/`. Для ручных изменений запустите `npx tokenbook diff --git HEAD --record` до коммита. Чтобы назвать запись, добавьте `--name 1.2.0`.',
+              'Откройте «Журнал изменений → Рабочая копия». Нажмите «Сменить версию». Укажите ветку, тег или коммит Git и нажмите «Сравнить». Выберите тему, чтобы найти изменившиеся значения и новые нарушения контраста. Вкладка «История» показывает сохранённые записи.',
+              'На телефоне раскройте «Фильтры». Выберите «Через ссылку», чтобы найти токены, унаследовавшие новое значение. Если список пуст, нажмите «Сбросить фильтры».',
+              'В блоке «Сравнить на компонентах» выберите пример, ширину и состояние. Блок доступен, если в конфиге задан `playground`. Ссылка сохраняет версию Git и параметры примера. Чтобы увидеть те же изменения, откройте её в том же проекте с теми же файлами.',
             ],
+          },
+          {
+            id: 'snapshots',
+            title: 'Как сохранить снимки компонентов',
+            text: [
+              'Установите Playwright и Chromium. Скопируйте ссылку на пример и подставьте её вместо `URL` в `npx tokenbook snapshots "URL" --out shots-01`. Выберите новую папку.',
+            ],
+          },
+          {
+            id: 'history',
+            title: 'Как записать изменения и проверить сборку',
+            text: [
+              'Когда правка или импорт в редакторе меняют токены сайта, Tokenbook добавляет запись в `tokenbook-changes/`. Для ручных изменений запустите `npx tokenbook diff --git HEAD --record` до коммита. Чтобы назвать запись, добавьте `--name 1.2.0`.',
+              'В CI загрузите целевую ветку запроса на слияние. Для `origin/main` выполните `npx tokenbook diff --git origin/main --impact --fail-on-new-warnings`. Если ветка другая, подставьте её имя. Новые предупреждения остановят проверку.',
+            ],
+            related: {
+              topic: 'tokens',
+              block: 'check',
+              label: 'Как проверить сборку перед публикацией',
+            },
           },
         ],
       },
@@ -434,6 +552,21 @@ const dictionary = {
             ],
           },
           {
+            id: 'sources',
+            title: 'Choose a token source',
+            list: [
+              'In Starter set, enter a hex color and choose whether to add a dark theme. If Create the set appears, select it.',
+              'In Project files, select the files found or enter a path such as `design/*.json`. Select Connect. Tokenbook removes unchanged starter files.',
+              'In Figma or Tokens Studio, check the file list and select Write files. If you saved the files separately, connect them under Project files.',
+              'In Styles in code, enter the folders and select Find values. Review the list. Select Create the tokens to write the values to `tokens/extracted.json`.',
+            ],
+            related: {
+              topic: 'tokens',
+              block: 'import',
+              label: 'Preview and write imported files',
+            },
+          },
+          {
             id: 'folders',
             title: 'Project files',
             list: [
@@ -446,8 +579,9 @@ const dictionary = {
             id: 'result',
             title: 'Find a token',
             text: [
-              'Search for a name, CSS variable, or value. If a color or size has no exact match, check the closest results.',
-              'Open a card to compare themes and copy code. Use ← and → to browse adjacent cards.',
+              'Press `/`, Ctrl+K or ⌘K. Enter a name, CSS variable or value. If no color or size matches exactly, check the nearest values.',
+              'Use the arrow keys to select a result and press Enter. In the catalog, select a tile to open its card.',
+              'Compare values across themes and copy the code from the card. Use ← and → to browse adjacent cards. Press Escape to close the card.',
             ],
           },
           {
@@ -470,7 +604,8 @@ const dictionary = {
             text: [
               'On the Tokens page, select Create token. Enter a path such as `space.card.gap`, then choose a type, file, and value.',
               'Open a card and select Edit. The base value applies to every theme without an override.',
-              'Replace references in other tokens, guidelines, and pages before deleting a token. Delete token removes it from both base and theme files.',
+              'When you rename a token, Tokenbook updates references in tokens and guidelines. Check your project code for the old name.',
+              'Check incoming references before deleting a token. If `legacyFill` points to `fill`, change the reference in `legacyFill` first. Update guidelines and pages. Delete token removes the token from the base and all themes.',
             ],
           },
           {
@@ -527,8 +662,9 @@ const dictionary = {
             title: 'Import tokens',
             steps: [
               'Go to Settings → Import. Choose a format, upload a file or paste its contents, and select Preview import. To import directly from Figma, select Get from Figma.',
-              'Choose a folder and review the file list. Leave Add to project on to include the new files and themes in the configuration.',
-              'Select Write files. Tokenbook skips existing files. To export a separate copy, choose a different folder and turn off Add to project.',
+              'If you change the folder, select Refresh preview. Check which files Tokenbook will create or skip. Existing files stay intact.',
+              'Leave Add to project on to include files and themes in the configuration. For a separate copy, choose a new folder and turn this option off.',
+              'Select Write files. Check the result and the destination folder.',
             ],
           },
           {
@@ -576,6 +712,15 @@ const dictionary = {
 ## Don't
 
 - Avoid using palette colors directly.`,
+          },
+          {
+            id: 'pages',
+            title: 'Add a page to the menu',
+            steps: [
+              'Create `pages/usage.md`. Start with `# Using tokens`. This heading appears in the menu.',
+              'To link to a card, put the token name in braces, for example `{color.text.primary}`.',
+              'Open Settings → Publishing → Pages. Check that `pages/*.md` matches your file. Save any changes and test the link on the page.',
+            ],
           },
         ],
       },
@@ -655,6 +800,7 @@ const dictionary = {
             text: [
               'Go to Settings → Audit → Usage in code. Enter folders relative to the configuration file and save. For a one-time scan, run `npx tokenbook usage ./src`.',
               'The report shows CSS variable references, hex colors, and pixel sizes that match tokens. Before removing a token, check that the scan included all relevant folders.',
+              'If the report suggests `size.8` for `8px`, check the line in your code and open the token card. Make sure the token suits this property in every theme.',
             ],
           },
           {
@@ -675,8 +821,54 @@ const dictionary = {
       },
       ai: {
         title: 'For AI',
-        lead: 'Give your assistant links to tokens and rules or connect it over MCP.',
+        lead: 'Choose a model in Settings or share context files and MCP access with an external assistant.',
         blocks: [
+          {
+            id: 'assistant',
+            title: 'Connect the AI assistant',
+            steps: [
+              'Open Settings → AI. Click Connect AI on the assistant card. Select a company in the AI settings dialog.',
+              'If you need a key, click Get an API key. Copy the template from the dialog into `.env.local` next to `tokenbook.config.json`. Paste your key after the equals sign. Exclude the file from Git. The example below uses OpenAI.',
+              'For a custom server, set `AI_BASE_URL` and `AI_API_KEY` together. A local server only needs `AI_BASE_URL=http://127.0.0.1:11434/v1`.',
+              'Save the file and return to the dialog. “API key found” means the editor has read the key. It requests the model list automatically, without sending project data or generating an answer.',
+              'Choose a model. If reasoning effort is adjustable, use the slider to select a level or Auto to let the assistant match the effort to the task.',
+              'To turn off reasoning, select No reasoning. If the option is missing, try another model. Low effort keeps reasoning enabled.',
+              'Click Save. Tokenbook stores project defaults in `.tokenbook/ai.json`. Click Configure on the card to change them.',
+              'If the list is unavailable, check your access and click Retry. The saved model stays in the list. Catalog access does not guarantee that the model will respond.',
+              'Use the switch on the card to turn off the assistant. Turning it off or switching providers clears your conversation and draft. The key stays in the environment. Turn the assistant back on with the same switch to use your saved model and reasoning effort.',
+            ],
+            code: 'OPENAI_API_KEY=your-openai-key',
+          },
+          {
+            id: 'assistant-chat',
+            title: 'Change the model in chat',
+            text: [
+              'Click Ask AI at the bottom right of the editor. Type a question or choose an example for the current page. You can edit it before sending.',
+              'At the bottom of the message box, choose a model from the same provider. If the model supports adjustable reasoning effort, choose a level from the list next to it. Your choice takes effect with the next message. The project defaults stay intact.',
+              'If only one level is available, it is fixed. Model default leaves the choice to the provider. If Confirm appears after you switch models, check the new setting before sending.',
+              'Enter up to 4,000 characters. Press Enter to send or Shift+Enter for a new line. You can draft a follow-up while waiting. Stopping or retrying keeps the draft.',
+              'New chat clears the conversation, draft and attached topic, then restores the project defaults. You lose the undo action for edits in the previous conversation.',
+            ],
+          },
+          {
+            id: 'assistant-data',
+            title: 'What the model receives',
+            text: [
+              'Requests include your question, language and screen type. For product questions, the assistant looks up an excerpt from local help. A link below the reply opens that section. Questions about a specific token can include its values.',
+              'For project work, the assistant may include up to eight recent messages from the current revision, a sample of visible tokens and rules, audit findings and selected changes. Publication and context settings apply.',
+              'Draft generation also sends the unsaved description or rule text. Make sure you can share this data. Keep keys out of chat.',
+            ],
+          },
+          {
+            id: 'assistant-use',
+            title: 'Review a suggestion',
+            steps: [
+              'Select Ask AI on a token card, Suggest a fix in the audit or Explain changes in the changelog. Review the question and send it. Use the cross beside the topic to detach it.',
+              'If the model suggests a value, click Check edit. Compare values, affected tokens and expected audit results. The file stays intact.',
+              'Apply edit updates one definition. Undo edit restores the previous value in the same chat while the project revision is unchanged. After a conflict, ask again.',
+              'Insert descriptions and rules into the form, edit them and save. Editing text while waiting cancels the request.',
+            ],
+          },
           {
             id: 'files',
             title: 'AI context files',
@@ -692,7 +884,8 @@ const dictionary = {
             title: 'Update file copies',
             text: [
               'The editor updates copies when you save tokens, guidelines, settings, or an import. By default, copies go in the build directory. Change the path on the AI context page or in Settings → AI.',
-              'If a warning appears, your edits are already saved. Check the path and write permissions. Back up any manual edits before selecting Update copies. This replaces the selected files.',
+              'If you changed source files outside the editor, back up any manual edits to the copies. Select Update copies. Tokenbook overwrites the selected files and marks each one as updated or unchanged.',
+              'If the editor warns that the copies could not be updated, your edits are already saved. Check the path and write permissions, then try again.',
               'For a one-time export to another directory, run `npx tokenbook context --out docs-context`.',
             ],
           },
@@ -701,7 +894,8 @@ const dictionary = {
             title: 'Connect an MCP client',
             steps: [
               'Go to Settings → AI → MCP server. Enable the server and choose the tools. Run `npx tokenbook mcp --port 3100` for a local test.',
-              'Enter the URL from the terminal in a client that supports MCP over HTTP. Ask the assistant to find a token by color or compare contrast across themes.',
+              'Enter the URL from the terminal in a client that supports MCP over HTTP. Open AI context → MCP server in the editor. Copy a prompt from What to ask into the client. The examples depend on the tools you enabled.',
+              'For project work, expand a scenario under Agent tasks. The agent needs access to the local project to run commands and compare changes with Git.',
               'To publish, run `npx tokenbook build`, then `npx tokenbook start --port 8080` on a Node.js host. Keep the config and source files on the server. Restrict access on your host if the data is private.',
             ],
           },
@@ -720,11 +914,19 @@ const dictionary = {
             ],
           },
           {
+            id: 'assistant',
+            title: 'AI assistant',
+            text: [
+              'Connect a model or change its settings on the AI tab. Open chat from the bottom right corner of the editor.',
+            ],
+            related: { topic: 'ai', block: 'assistant', label: 'Connect and use the assistant' },
+          },
+          {
             id: 'generate',
             title: 'Save style files',
             steps: [
               'Open CSS and select the formats you need. Use the tabs to preview each file.',
-              'Enter a path relative to `tokenbook.config.json`, such as `styles/tokens.css`. Leave the path empty for preview only.',
+              'Enter paths relative to `tokenbook.config.json`. For example, use `src/styles/tokens.swift` for SwiftUI and `src/styles/tokens.xml` for Android. Leaving a field blank skips that file, even if a sample path is visible.',
               'Select Save on the CSS page to write the files. Settings → Publishing only saves the formats and paths.',
             ],
           },
@@ -755,7 +957,9 @@ const dictionary = {
             title: 'Save changes',
             text: [
               'Select Save. If validation fails, correct the field named in the message and try again.',
-              'If the file changed while you were editing, Tokenbook rejects the save. Copy your draft, reopen the form, and apply your changes to the latest version.',
+              'If the file changed, expand Compare with file. To discard your draft and load the settings from disk, select Reset.',
+              'To apply your edits to the latest version, select Continue with my edits. Check the lists. Each list you edited will replace the entire list from the file. Nothing is written until you select Save.',
+              'If you cannot compare versions, copy your draft, reopen the form and reapply your edits.',
             ],
           },
           {
@@ -788,8 +992,30 @@ const dictionary = {
             title: 'Site versions and the changelog',
             text: [
               'Build each version into its own directory. For example, run `npx tokenbook build --base-path /v1.2.0 --out tokenbook-static-v1.2.0`. Host the build at that path and add its URL under Settings → General → Site versions.',
-              'Editor changes and imports that change site tokens add entries to `tokenbook-changes/`. For changes made by hand, run `npx tokenbook diff --git HEAD --record` before committing. Add `--name 1.2.0` to name the entry.',
+              'Open Changelog → Working tree and select Change version. Enter a Git branch, tag or commit and select Compare. Filter by theme to find changed values and new contrast violations. History shows saved entries.',
+              'On a phone, expand Filters. Select Via reference to see tokens that inherited a new value. If the list is empty, select Reset filters.',
+              'Under Compare components, choose an example, width and state. Set `playground` in the config to enable the panel. The link keeps the Git revision and preview settings. Open it in the same project with the same files to reproduce the comparison.',
             ],
+          },
+          {
+            id: 'snapshots',
+            title: 'Capture component previews',
+            text: [
+              'Install Playwright and Chromium. Copy the example link and replace `URL` in `npx tokenbook snapshots "URL" --out shots-01`. Use a new directory.',
+            ],
+          },
+          {
+            id: 'history',
+            title: 'Record changes and check the build',
+            text: [
+              'Editor changes and imports that change site tokens add entries to `tokenbook-changes/`. For changes made by hand, run `npx tokenbook diff --git HEAD --record` before committing. Add `--name 1.2.0` to name the entry.',
+              'In CI, fetch the base branch of the pull request. For `origin/main`, run `npx tokenbook diff --git origin/main --impact --fail-on-new-warnings`. Replace `origin/main` if the base branch differs. New warnings fail the check.',
+            ],
+            related: {
+              topic: 'tokens',
+              block: 'check',
+              label: 'Check the build before publishing',
+            },
           },
         ],
       },
@@ -797,11 +1023,13 @@ const dictionary = {
   },
 };
 
-export type HelpMessages = (typeof dictionary)['en'];
+const dictionary = { ...builtIn, de, es, fr, pt, zh };
+export type HelpMessages = Omit<typeof builtIn.en, 'topics'> & {
+  topics: Record<HelpTopicId, HelpTopic>;
+};
 
-/** Русский — для `ru`, английский — для остальных языков. */
 export const getHelpMessages = (locale: Locale): HelpMessages =>
-  (locale === 'ru' ? dictionary.ru : dictionary.en) as HelpMessages;
+  Object.hasOwn(dictionary, locale) ? dictionary[locale as keyof typeof dictionary] : dictionary.en;
 
 /** Якорь блока на общей странице помощи: тема и блок, `audit-cvd`. У разных тем бывают блоки с одним id. */
 export const helpAnchor = (topic: HelpTopicId, block: string) => `${topic}-${block}`;

@@ -94,7 +94,7 @@ const SettingsSelects = ({
   }, [locale, locales, router]);
 
   return (
-    <div className='tb:flex tb:flex-col tb:gap-y-4'>
+    <div className='tb:grid tb:grid-cols-[repeat(auto-fit,minmax(min(100%,136px),1fr))] tb:desktop:flex tb:desktop:flex-col tb:gap-y-4'>
       {locales.length > 1 && (
         <Row
           label={labels.language}
@@ -104,7 +104,18 @@ const SettingsSelects = ({
             <Popover.Item
               key={option.id}
               rightIcon={option.id === locale ? CheckIcon : undefined}
-              onClick={() => router.push(option.href)}
+              onClick={() => {
+                if (
+                  option.id !== locale &&
+                  !window.dispatchEvent(
+                    new Event('tokenbook:before-navigate', { cancelable: true })
+                  )
+                )
+                  return;
+                const url = new URL(window.location.href);
+                url.searchParams.delete('lang');
+                router.push(`${option.href}${url.search}${url.hash}`);
+              }}
             >
               {labels.languageNames[option.id] ?? option.id.toUpperCase()}
             </Popover.Item>

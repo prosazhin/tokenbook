@@ -87,6 +87,7 @@ const HelpLink = ({ topic, block, compact = false }: HelpLinkProps) => {
                 <HelpBlockView
                   key={item.id}
                   block={item}
+                  helpHref={edit.helpHref}
                   anchor={dialogAnchor(item.id)}
                 />
               ))}

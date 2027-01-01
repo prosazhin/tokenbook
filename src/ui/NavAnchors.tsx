@@ -9,9 +9,6 @@ interface NavAnchorsProps {
   items: { id: string; title: string }[];
 }
 
-/** Доля высоты окна от верха: заголовок выше этой линии — читаем его группу. */
-const LINE = 0.3;
-
 /** Подпункты раздела в меню: при прокрутке страницы подсвечивается группа, которую сейчас читают. */
 const NavAnchors = ({ items }: NavAnchorsProps) => {
   const [active, setActive] = useState<string | null>(null);
@@ -21,24 +18,32 @@ const NavAnchors = ({ items }: NavAnchorsProps) => {
   useEffect(() => {
     const ids = key.split('|');
     const update = () => {
-      const line = window.innerHeight * LINE;
+      const atEnd =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      let line: number | undefined;
       let current: string | null = null;
+      let last: string | null = null;
       for (const id of ids) {
         const element = document.getElementById(id);
         // Заголовки скрытой вкладки (контраст рядом с цветами) не в счёт.
         if (!element || element.getClientRects().length === 0) continue;
-        if (element.getBoundingClientRect().top <= line) current = id;
+        // Отступ перехода к якорю общий для заголовков, с допуском на округление пикселей.
+        line ??= parseFloat(getComputedStyle(element).scrollMarginTop);
+        const top = element.getBoundingClientRect().top;
+        if (top <= line + 1) current = id;
+        last = id;
+        // У нижнего края несколько якорей могут приводить к одной позиции прокрутки.
+        if (
+          atEnd &&
+          top >= line - 1 &&
+          top < window.innerHeight &&
+          window.location.hash === `#${encodeURIComponent(id)}`
+        ) {
+          setActive(id);
+          return;
+        }
       }
-      const atEnd =
-        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-      if (atEnd && current !== null) {
-        const last = [...ids].reverse().find((id) => {
-          const element = document.getElementById(id);
-          return element && element.getClientRects().length > 0;
-        });
-        current = last ?? current;
-      }
-      setActive(current);
+      setActive(atEnd && current ? last : current);
     };
     update();
     window.addEventListener('scroll', update, { passive: true });
@@ -72,6 +77,7 @@ const NavAnchors = ({ items }: NavAnchorsProps) => {
         <li key={id}>
           <Link
             href={`#${id}`}
+            onNavigate={() => setActive(id)}
             aria-current={id === active ? 'location' : undefined}
             className={clsx(
               'tb:text-t12 tb:block tb:rounded-6 tb:px-10 tb:py-6 tb:transition-colors tb:duration-150',

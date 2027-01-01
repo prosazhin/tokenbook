@@ -1,5 +1,6 @@
+import type { ImpactView } from '../core/impact-view.ts';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import '../tokenbook.css';
 
 import { Container } from '@prosazhin/pbcomponents';
@@ -7,6 +8,7 @@ import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 import type { CSSProperties, ReactNode } from 'react';
 import { codeFolders, detectTokenFiles, readOnboarding } from '../core/onboarding.ts';
+import { modelTokens } from '../core/tree.ts';
 import { AUDIT_CHECKS } from '../core/features.ts';
 import { searchIndex } from '../core/search.ts';
 import { figmaStatus } from '../core/import.ts';
@@ -33,6 +35,7 @@ import RulesPage from '../ui/RulesPage.tsx';
 import Footer from '../ui/Footer.tsx';
 import Header from '../ui/Header.tsx';
 import NotFoundPage from '../ui/NotFoundPage.tsx';
+import NotFoundView from '../ui/NotFoundView.tsx';
 import { clientText } from '../ui/client-text.ts';
 import { ClientTextProvider } from '../ui/ClientText.tsx';
 import Overview from '../ui/Overview.tsx';
@@ -101,6 +104,8 @@ export interface CreateTokenbookOptions {
    * В этом режиме сайт показывает и то, что не публикуется (скрытые разделы, `publish: false`).
    */
   edit?: boolean;
+  /** Безопасная выборка для статического журнала, подготовленная CLI при build --impact. */
+  impact?: Omit<ImpactView, 'usage' | 'sha'>;
 }
 
 /** Адрес route handler редактора (относительно basePath). */
@@ -116,7 +121,7 @@ export function createTokenbook(options: CreateTokenbookOptions) {
   const cardUrl = options.cardUrl?.replace(/\/+$/, '');
   /** Откуда поиск берёт индекс: файл языка по адресу или сам индекс в странице. */
   const searchSource = (model: TokenbookModel) =>
-    searchUrl === undefined ? searchIndex(model) : `${searchUrl}/${model.locale}.json`;
+    edit || searchUrl === undefined ? searchIndex(model) : `${searchUrl}/${model.locale}.json`;
   const edit = options.edit === true && process.env.NODE_ENV === 'development';
   const development = process.env.NODE_ENV === 'development';
   const chrome = options.chrome ?? 'sidebar';
@@ -136,6 +141,10 @@ export function createTokenbook(options: CreateTokenbookOptions) {
       siteUrl,
       contextUrl,
       edit,
+      localConfig:
+        edit && typeof options.config === 'string'
+          ? resolvePath(options.cwd ?? process.cwd(), options.config)
+          : undefined,
     }
   );
   const editRoute = createEditRoute(options, edit, reader);
@@ -150,7 +159,9 @@ export function createTokenbook(options: CreateTokenbookOptions) {
       slug.length > 0 && slug[0] !== base.locale && base.locales.includes(slug[0] as Locale);
     const locale = prefixed ? (slug[0] as Locale) : base.locale;
     const rest = prefixed ? slug.slice(1) : slug;
-    const model = prefixed ? await getModel(locale) : base;
+    const localized = prefixed ? await getModel(locale) : base;
+    const model =
+      options.impact && localized.publish.changelog ? { ...localized, hasImpact: true } : localized;
     const routeOf = (id: Locale) => (id === base.locale ? route : `${route}/${id}`);
     return {
       base,
@@ -187,8 +198,8 @@ export function createTokenbook(options: CreateTokenbookOptions) {
     if (slug.length > 1) notFound();
     const page = model.pages.find((item) => item.id === slug[0]);
     if (page) return { page };
-    if (slug[0] === TOKENS && model.count > 0) return { tokens: true };
-    if (slug[0] === CHANGELOG && model.changelog.length > 0) {
+    if (slug[0] === TOKENS && (edit || model.count > 0)) return { tokens: true };
+    if (slug[0] === CHANGELOG && (edit || model.hasImpact || model.changelog.length > 0)) {
       return { changelog: true };
     }
     if (slug[0] === AGENTS && (model.publish.agents || edit)) {
@@ -229,6 +240,10 @@ export function createTokenbook(options: CreateTokenbookOptions) {
     children: ReactNode;
   }) {
     // Окно правки правила — только в `dev`: в статичный сайт его код не попадает.
+    const AssistantProvider =
+      edit && process.env.TOKENBOOK_BUILD !== '1'
+        ? (await import('../ui/Assistant.tsx')).AssistantProvider
+        : ({ children }: { children: ReactNode }) => children;
     const RuleEditorProvider =
       edit && process.env.TOKENBOOK_BUILD !== '1'
         ? (await import('../ui/RuleEdit.tsx')).RuleEditorProvider
@@ -243,6 +258,8 @@ export function createTokenbook(options: CreateTokenbookOptions) {
             value={
               edit
                 ? {
+                    revision: model.devRevision,
+                    compare: active === CHANGELOG,
                     endpoint: `${links.basePath}${EDIT_ENDPOINT}${links.trailingSlash ? '/' : ''}`,
                     locale: model.locale,
                     strings: translationsFor(model.strings, ['site', 'edit']),
@@ -252,60 +269,62 @@ export function createTokenbook(options: CreateTokenbookOptions) {
                 : null
             }
           >
-            <RuleEditorProvider>
-              {bare ? (
-                <main id='tb-main'>{children}</main>
-              ) : (
-                <Container size='m'>
-                  <div className='tb:desktop:grid tb:desktop:grid-cols-[200px_minmax(0,1fr)] tb:desktop:gap-x-56'>
-                    <a
-                      href='#tb-main'
-                      className='tb-skip'
-                    >
-                      {t.skipToContent}
-                    </a>
-                    <aside>
-                      <Sidebar
-                        model={model}
-                        active={active}
-                        search={
-                          searchMode === 'sidebar' && model.site.search
-                            ? searchSource(model)
-                            : undefined
-                        }
-                        route={route}
-                        chrome={
-                          chrome === 'sidebar'
-                            ? {
-                                locale: model.locale,
-                                locales,
-                                // Текущая версия — та, чей адрес совпадает с basePath этой сборки.
-                                version: model.versions.find(
-                                  (item) => item.url.replace(/\/+$/, '') === links.basePath
-                                )?.url,
-                              }
-                            : undefined
-                        }
-                        edit={edit}
-                        t={t}
-                      />
-                    </aside>
-                    <main
-                      id='tb-main'
-                      className='tb:min-w-0'
-                    >
-                      <div className='tb:pb-128'>{children}</div>
-                      {chrome === 'sidebar' && (
-                        <SidebarFooter
+            <AssistantProvider>
+              <RuleEditorProvider>
+                {bare ? (
+                  <main id='tb-main'>{children}</main>
+                ) : (
+                  <Container size='m'>
+                    <div className='tb:desktop:grid tb:desktop:grid-cols-[200px_minmax(0,1fr)] tb:desktop:gap-x-56'>
+                      <a
+                        href='#tb-main'
+                        className='tb-skip'
+                      >
+                        {t.skipToContent}
+                      </a>
+                      <aside>
+                        <Sidebar
+                          model={model}
+                          active={active}
+                          search={
+                            searchMode === 'sidebar' && model.site.search
+                              ? searchSource(model)
+                              : undefined
+                          }
+                          route={route}
+                          chrome={
+                            chrome === 'sidebar'
+                              ? {
+                                  locale: model.locale,
+                                  locales,
+                                  // Текущая версия — та, чей адрес совпадает с basePath этой сборки.
+                                  version: model.versions.find(
+                                    (item) => item.url.replace(/\/+$/, '') === links.basePath
+                                  )?.url,
+                                }
+                              : undefined
+                          }
+                          edit={edit}
                           t={t}
-                          className='tb:desktop:hidden tb:mt-48'
                         />
-                      )}
-                    </main>
-                  </div>
-                </Container>
-              )}
-            </RuleEditorProvider>
+                      </aside>
+                      <main
+                        id='tb-main'
+                        className='tb:min-w-0'
+                      >
+                        <div className='tb:pb-128'>{children}</div>
+                        {chrome === 'sidebar' && (
+                          <SidebarFooter
+                            t={t}
+                            className='tb:desktop:hidden tb:mt-48'
+                          />
+                        )}
+                      </main>
+                    </div>
+                  </Container>
+                )}
+              </RuleEditorProvider>
+            </AssistantProvider>
           </EditProvider>
         </ClientTextProvider>
       </div>
@@ -332,7 +351,8 @@ export function createTokenbook(options: CreateTokenbookOptions) {
     // В статичной сборке Next делает из этого страницу с мгновенным переходом.
     if (auditMove) redirect(`${href(route, AUDIT)}#${checkAnchor(auditMove)}`);
     const t = getMessages(model);
-    const rootDir = edit ? (await loadConfig(options.config, options.cwd)).rootDir : '';
+    const project = edit ? await loadConfig(options.config, options.cwd) : null;
+    const rootDir = project?.rootDir ?? '';
     // Первый запуск не закончен: любая страница ведёт на настройку по шагам, пока её не пройдут.
     if (edit && !welcome && (await readOnboarding(rootDir)).pending) {
       redirect(`${href(route, WELCOME)}`);
@@ -386,6 +406,15 @@ export function createTokenbook(options: CreateTokenbookOptions) {
       >
         {OnboardingPage && welcome ? (
           <OnboardingPage
+            connectedSource={
+              (await readOnboarding(rootDir)).created.includes('tokens/base.json')
+                ? 'starter'
+                : (project?.source ?? [])
+            }
+            starterColor={
+              modelTokens(model).find(({ token }) => token.id === 'color.palette.primary.600')
+                ?.token.modes[model.modes[0]]?.css
+            }
             settings={await readSettings(options.config, options.cwd)}
             figma={await figmaStatus(rootDir)}
             detected={await detectTokenFiles(rootDir)}
@@ -447,6 +476,7 @@ export function createTokenbook(options: CreateTokenbookOptions) {
           />
         ) : changelog ? (
           <ChangelogPage
+            impact={model.hasImpact ? options.impact : undefined}
             model={model}
             route={route}
             t={t}
@@ -477,35 +507,39 @@ export function createTokenbook(options: CreateTokenbookOptions) {
 
   /**
    * 404 в каркасе документации (с боковой навигацией): `app/not-found.jsx` →
-   * `export default tokenbook.NotFound`. У not-found нет адреса: страница несёт тексты всех языков сайта,
-   * а нужный выбирается в браузере по адресу. Меню слева — на языке по умолчанию.
+   * `export default tokenbook.NotFound`. Язык каркаса и содержимого выбирается в браузере по адресу.
    */
   async function NotFound() {
-    const { model, pageRoute, locales } = await resolve();
-    return (
-      <Frame
-        model={model}
-        active={NOT_FOUND}
-        route={pageRoute}
-        locales={locales}
-        t={getMessages(model)}
-      >
-        <NotFoundPage
-          edit={edit}
-          variants={[
-            { model, route: pageRoute, t: getMessages(model) },
-            ...(await Promise.all(
-              model.locales
-                .filter((id) => id !== model.locale)
-                .map(async (id) => {
-                  const localized = await getModel(id);
-                  return { model: localized, route: `${route}/${id}`, t: getMessages(localized) };
-                })
-            )),
-          ]}
-        />
-      </Frame>
+    const base = await getModel();
+    const languages = [base.locale, ...base.locales.filter((id) => id !== base.locale)];
+    const variants = await Promise.all(
+      languages.map(async (locale) => {
+        const { model, pageRoute, locales } = await resolve(locale === base.locale ? [] : [locale]);
+        const t = getMessages(model);
+        return {
+          locale,
+          route: href(pageRoute),
+          documentTitle: `${t.notFoundTitle} — ${model.title}`,
+          content: (
+            <Frame
+              model={model}
+              active={NOT_FOUND}
+              route={pageRoute}
+              locales={locales}
+              t={t}
+            >
+              <NotFoundPage
+                model={model}
+                route={pageRoute}
+                t={t}
+                edit={edit}
+              />
+            </Frame>
+          ),
+        };
+      })
     );
+    return <NotFoundView variants={variants} />;
   }
 
   /** Запрет индексации 404. Заголовок вкладки ставит сама страница: он зависит от языка адреса. */
@@ -563,9 +597,11 @@ export function createTokenbook(options: CreateTokenbookOptions) {
     const model = await getModel();
     const pages = [
       [],
-      ...(model.count > 0 ? [[TOKENS]] : []),
+      ...(edit || model.count > 0 ? [[TOKENS]] : []),
       ...model.pages.map((page) => [page.id]),
-      ...(model.changelog.length > 0 ? [[CHANGELOG]] : []),
+      ...(edit || (options.impact && model.publish.changelog) || model.changelog.length > 0
+        ? [[CHANGELOG]]
+        : []),
       ...(model.publish.agents || edit ? [[AGENTS]] : []),
       ...(model.count > 0 && (model.publish.css || edit) ? [[CSS]] : []),
       ...(model.count > 0 && (model.publish.audit || edit)

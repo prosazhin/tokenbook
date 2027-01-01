@@ -61,6 +61,7 @@ export const MCP_TOOLS = [
   'check_contrast',
   'resolve_reference',
   'get_changelog',
+  'get_impact',
 ] as const;
 export type McpToolId = (typeof MCP_TOOLS)[number];
 
@@ -80,3 +81,12 @@ export const offFlags = <K extends string>(map: Record<K, boolean>) => {
   const off = Object.entries(map).filter(([, on]) => !on);
   return off.length > 0 ? Object.fromEntries(off.map(([key]) => [key, false])) : undefined;
 };
+
+// Вопрос помощнику не должен раскрывать адрес пользовательской страницы.
+export const assistantScreen = (page?: string) =>
+  page &&
+  ['overview', 'tokens', 'rules', 'audit', 'help', 'settings', 'css', 'ai', 'changelog'].includes(
+    page
+  )
+    ? page
+    : 'overview';

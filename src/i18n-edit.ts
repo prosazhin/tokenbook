@@ -1,25 +1,49 @@
-import { pickMessages, type MessageLocale } from './i18n-custom.ts';
+import { message, pickMessages, type MessageLocale } from './i18n-custom.ts';
 
 // Тексты режима правки (`dev`) и страницы «Настройки»: отдельно от i18n.ts, чтобы не попадать в статичный сайт.
 const dictionary = {
   ru: {
     edit: {
+      myDraft: 'Мои правки',
+      inFile: 'В файле',
+      takeFile: 'Взять из файла',
+      keepMine: 'Оставить мои правки',
+      stale:
+        'Не удалось прочитать проект. Проверьте файлы и подключение к серверу. Пока видна предыдущая версия.',
+      external: 'Файл изменился. Ваши правки остались в форме.',
+      compareDisk: 'Сравнить с файлом',
+      useDisk: 'Заменить черновик версией из файла',
+      missing:
+        'Определение токена недоступно. Черновик остался в форме. Проверьте файл или ветку Git.',
+      listConflict:
+        'Список изменился и в форме, и в файле. При сохранении список из формы целиком заменит список в файле.',
+      keepDraft: 'Продолжить с моими правками',
       save: 'Сохранить',
       cancel: 'Отмена',
       rule: 'Править',
       ruleAdd: 'Добавить правило',
+      ruleDiscard: 'Перейти к другому правилу и потерять несохранённые правки?',
       ruleTarget: 'К чему относится правило',
       ruleFile: (file: string) => `Файл правила: ${file}`,
       ruleEditTooltip: 'Редактировать правила',
       ruleEdit: 'Редактировать',
       ruleEditTitle: 'Редактирование правила',
+      ruleChoose: 'Выберите версию, проверьте текст и нажмите «Сохранить».',
       ruleConflict: 'Правило изменилось. Скопируйте свой текст и откройте правило заново.',
       ruleHow:
         'Пишите в Markdown. Вставьте {color.text.primary} для ссылки на токен. Разделите примеры заголовками «Можно» и «Нельзя».',
       token: 'Редактировать',
       tokenTitle: 'Редактирование токена',
       tokenCreate: 'Создать токен',
+      tokenCreated: 'Токен создан. Загружаем карточку…',
+      close: 'Закрыть',
       tokenPath: 'Путь токена',
+      tokenExists: 'Токен с таким путём уже есть. Укажите другой путь.',
+      tokenUnknownReference: (ref: string) =>
+        `Ссылка {${ref}} не работает. Укажите существующий токен или введите значение напрямую.`,
+      tokenDimension: 'Введите размер, например 8px или 1rem.',
+      tokenInvalidValue: (type: string) =>
+        `Не удалось прочитать значение. Проверьте формат для типа ${type}.`,
       tokenPathHint: 'Разделите группы и имя точками. Например, color.text.primary.',
       tokenType: 'Тип',
       tokenFile: 'Файл',
@@ -40,7 +64,7 @@ const dictionary = {
       contextSyncDismiss: 'Закрыть',
       regenTitle: 'Копии файлов на диске',
       regenHint:
-        'Копии обновляются автоматически после сохранения правок. Кнопка «Обновить копии» перезапишет файлы, даже если вы меняли их вручную.',
+        'Редактор обновляет копии при сохранении. Если вы меняли исходники вне Tokenbook, нажмите «Обновить копии». Это заменит файлы вместе с ручными правками.',
       regenDir: 'Папка для копий',
       generateTitle: 'Файлы стилей',
       generateHint:
@@ -60,7 +84,10 @@ const dictionary = {
     },
     onboarding: {
       title: 'Первая настройка',
-      lead: 'Укажите название сайта, выберите язык и подключите токены.',
+      projectTitle: 'Настройте сайт токенов',
+      lead: 'Дальше вы подключите свои токены или создадите стартовый набор.',
+      chooseTokens: 'К выбору токенов',
+      nameRequired: 'Введите название сайта.',
       step: (n: number, total: number) => `Шаг ${n} из ${total}`,
       steps: ['Проект', 'Токены', 'Готово'],
       next: 'Дальше',
@@ -69,7 +96,7 @@ const dictionary = {
       projectLead: 'Название появится в меню сайта.',
       name: 'Название сайта',
       language: 'Язык сайта',
-      languages: { ru: 'Русский', en: 'English', both: 'Оба языка' },
+      languages: { ru: 'Русский', en: 'English', both: 'Оба' },
       tokensLead: 'Откуда взять токены?',
       sources: {
         existing: ['Файлы проекта', 'Найдите и подключите файлы с токенами.'],
@@ -84,6 +111,14 @@ const dictionary = {
       existingNone: 'Файлы токенов не найдены. Укажите путь к ним.',
       existingPath: 'Путь к файлам токенов',
       existingUse: 'Подключить',
+      existingReplace: 'При подключении сайт удалит неизменённые файлы стартового набора.',
+      existingConnect: 'Нажмите «Подключить», чтобы использовать выбранные файлы.',
+      existingEmpty: 'Укажите путь к файлам токенов, затем нажмите «Подключить».',
+      existingFailed:
+        'Не удалось подключить файлы. Проверьте путь и содержимое файлов, затем нажмите «Подключить» ещё раз.',
+      starterRequired: 'Нажмите «Создать набор», чтобы переключить сайт на стартовые токены.',
+      importRequired: 'Проверьте результат импорта и нажмите «Записать файлы».',
+      importDetached: 'Файлы записаны вне каталога. Выберите «Файлы проекта» и подключите их.',
       folderTokens: (files: number, tokens: number) => `файлов: ${files}, токенов: ${tokens}`,
       connected: (count: number) => `Подключено. Токенов на сайте: ${count}.`,
       starterColor: 'Основной цвет',
@@ -94,6 +129,11 @@ const dictionary = {
       codeHint: 'Выберите папки и проверьте найденные значения перед созданием токенов.',
       codeScan: 'Найти значения',
       codeCreate: 'Создать токены',
+      codeScanRequired: 'Укажите папки с кодом и нажмите «Найти значения».',
+      codeCreateRequired: 'Нажмите «Создать токены», чтобы добавить найденные значения на сайт.',
+      codeScanFailed: 'Не удалось прочитать код. Проверьте пути к папкам и повторите поиск.',
+      codeCreateFailed:
+        'Не удалось создать токены. Проверьте исходники и файл tokens/extracted.json, затем повторите попытку.',
       codeEmpty: 'В этих папках нет подходящих значений. Выберите другие папки.',
       codeFound: (files: number, colors: number, space: number, radius: number, fonts: number) =>
         `Файлов: ${files}. Цветов: ${colors}, отступов: ${space}, скруглений: ${radius}, размеров шрифта: ${fonts}.`,
@@ -146,9 +186,11 @@ const dictionary = {
       dropFiles: 'Перетащите файлы сюда или нажмите, чтобы выбрать',
       dropFilesHint: 'JSON, CSS или YAML, можно несколько файлов',
       removeFiles: 'Убрать файлы',
+      readFailed: (name: string) => `Не удалось прочитать файл «${name}». Выберите файлы заново.`,
       chosen: (count: number) => `Выбрано файлов: ${count}`,
       paste: 'Или вставьте содержимое файла',
       preview: 'Показать результат',
+      refreshPreview: 'Обновить результат',
       result: 'Результат',
       folder: 'Папка для файлов',
       connect: 'Подключить к проекту',
@@ -200,6 +242,8 @@ const dictionary = {
         tailwind: 'src/styles/theme.css',
         scss: 'src/styles/_tokens.scss',
         less: 'src/styles/tokens.less',
+        swift: 'src/styles/tokens.swift',
+        android: 'src/styles/tokens.xml',
       },
       project: 'Проект',
       name: 'Название',
@@ -296,6 +340,7 @@ const dictionary = {
         check_contrast: 'Контраст пары цветов',
         resolve_reference: 'Цепочка ссылок токена',
         get_changelog: 'Журнал изменений токенов',
+        get_impact: 'Сравнение с HEAD на своём компьютере',
       },
       mcpGroup: 'MCP-сервер',
       mcpEnabled: 'MCP-сервер',
@@ -320,35 +365,66 @@ const dictionary = {
       conflict: 'Настройки изменились. Скопируйте свои правки и обновите страницу.',
       reset: 'Сбросить',
       unsaved: 'Не сохранено',
+      leave: 'Несохранённые настройки будут потеряны. Уйти со страницы?',
       cancel: 'Отмена',
     },
   },
   en: {
     edit: {
+      myDraft: 'My draft',
+      inFile: 'In file',
+      takeFile: 'Use file version',
+      keepMine: 'Keep my edits',
+      stale:
+        'Could not read the project. Check the files and server connection. The previous version is still visible.',
+      external: 'The file changed. Your edits are still in the form.',
+      compareDisk: 'Compare with file',
+      useDisk: 'Replace draft with file version',
+      missing:
+        'Token definition unavailable. Your draft is still in the form. Check the file or Git branch.',
+      listConflict:
+        'The list changed both here and in the file. Saving replaces the entire list in the file.',
+      keepDraft: 'Continue with my edits',
       save: 'Save',
       cancel: 'Cancel',
       rule: 'Edit',
       ruleAdd: 'Add rule',
+      ruleDiscard: 'Switch rules and discard unsaved changes?',
       ruleTarget: 'What the rule is about',
-      ruleFile: (file: string) => `Rule file: ${file}`,
+      ruleFile: message<[string]>(['file'], 'Rule file: {file}'),
       ruleEditTooltip: 'Edit rules',
       ruleEdit: 'Edit',
       ruleEditTitle: 'Edit the rule',
+      ruleChoose: 'Choose a version, review the text and click Save.',
       ruleConflict: 'The rule changed. Copy your text and reopen the rule.',
       ruleHow:
         'Use Markdown. Link to a token with {color.text.primary}. Group examples under “Do” and “Don’t”.',
       token: 'Edit',
       tokenTitle: 'Edit token',
       tokenCreate: 'Create token',
+      tokenCreated: 'Token created. Loading token details…',
+      close: 'Close',
       tokenPath: 'Token path',
+      tokenExists: 'A token already exists at this path. Enter a different path.',
+      tokenUnknownReference: message<[string]>(
+        ['ref'],
+        'Could not resolve “{ref}”. Reference an existing token or enter a value directly.'
+      ),
+      tokenDimension: 'Enter a size such as 8px or 1rem.',
+      tokenInvalidValue: message<[string]>(
+        ['type'],
+        'Could not read the value. Check the format for {type}.'
+      ),
       tokenPathHint: 'Separate groups and the name with dots. For example, color.text.primary.',
       tokenType: 'Type',
       tokenFile: 'File',
       tokenNoFiles: 'Connect a token file in Settings.',
       tokenDelete: 'Delete token',
       tokenConflict: 'This token changed. Copy your edits and reopen the token.',
-      tokenDeleteNote: (id: string) =>
-        `The token ${id} will be removed from base files and themes.`,
+      tokenDeleteNote: message<[string]>(
+        ['id'],
+        'The token {id} will be removed from base files and themes.'
+      ),
       tokenName: 'Name',
       tokenNameNote: 'References to the token in other tokens and rules are updated.',
       tokenBase: 'Value',
@@ -362,7 +438,7 @@ const dictionary = {
       contextSyncDismiss: 'Dismiss',
       regenTitle: 'Local file copies',
       regenHint:
-        'Copies update automatically when you save edits. Update copies overwrites the files, including any manual changes.',
+        'Tokenbook updates copies when you save. After external edits, click Update copies. This replaces the files, including your manual edits.',
       regenDir: 'Folder for the copies',
       generateTitle: 'Style files',
       generateHint:
@@ -382,8 +458,11 @@ const dictionary = {
     },
     onboarding: {
       title: 'Set up your site',
-      lead: 'Name your site, choose a language, and connect your tokens.',
-      step: (n: number, total: number) => `Step ${n} of ${total}`,
+      projectTitle: 'Set up your token site',
+      lead: 'Next, connect your tokens or create a starter set.',
+      chooseTokens: 'Choose tokens',
+      nameRequired: 'Enter a site name.',
+      step: message<[number, number]>(['n', 'total'], 'Step {n} of {total}'),
       steps: ['Project', 'Tokens', 'Done'],
       next: 'Next',
       back: 'Back',
@@ -391,7 +470,7 @@ const dictionary = {
       projectLead: 'The site name appears in the menu.',
       name: 'Site name',
       language: 'Site language',
-      languages: { ru: 'Русский', en: 'English', both: 'Both languages' },
+      languages: { ru: 'Русский', en: 'English', both: 'Both' },
       tokensLead: 'Where do the tokens come from?',
       sources: {
         existing: ['Project files', 'Find and connect token files in your project.'],
@@ -403,8 +482,19 @@ const dictionary = {
       existingNone: 'No token files found. Enter a file path or pattern.',
       existingPath: 'Path to the token files',
       existingUse: 'Connect',
-      folderTokens: (files: number, tokens: number) => `files: ${files}, tokens: ${tokens}`,
-      connected: (count: number) => `Connected. Tokens on the site: ${count}.`,
+      existingReplace: 'Connecting these files removes unchanged starter files.',
+      existingConnect: 'Click Connect to use the selected files.',
+      existingEmpty: 'Enter a path to the token files, then click Connect.',
+      existingFailed:
+        'Could not connect the files. Check the path and file contents, then click Connect again.',
+      starterRequired: 'Click Create the set to switch the site to starter tokens.',
+      importRequired: 'Preview the import and click Write files.',
+      importDetached: 'Files saved outside the catalog. Select Project files to connect them.',
+      folderTokens: message<[number, number]>(
+        ['files', 'tokens'],
+        'files: {files}, tokens: {tokens}'
+      ),
+      connected: message<[number]>(['count'], 'Connected. Tokens on the site: {count}.'),
       starterColor: 'Main color',
       starterColorBad: 'Enter a hex color such as #2563eb.',
       starterDark: 'Add a dark theme',
@@ -413,12 +503,21 @@ const dictionary = {
       codeHint: 'Choose folders and review the values before creating tokens.',
       codeScan: 'Find values',
       codeCreate: 'Create the tokens',
+      codeScanRequired: 'Enter the code folders and click Find values.',
+      codeCreateRequired: 'Click Create the tokens to add the values to the site.',
+      codeScanFailed: 'Could not read the code. Check the folder paths and search again.',
+      codeCreateFailed:
+        'Could not create the tokens. Check your source files and tokens/extracted.json, then try again.',
       codeEmpty: 'No matching values found. Choose other folders.',
-      codeFound: (files: number, colors: number, space: number, radius: number, fonts: number) =>
-        `Files: ${files}. Colors: ${colors}, spacing: ${space}, radii: ${radius}, font sizes: ${fonts}.`,
+      codeFound: message<[number, number, number, number, number]>(
+        ['files', 'colors', 'space', 'radius', 'fonts'],
+        'Files: {files}. Colors: {colors}, spacing: {space}, radii: {radius}, font sizes: {fonts}.'
+      ),
       doneTitle: 'Done',
-      doneText: (count: number) =>
-        `Tokens on the site: ${count}. Edit tokens and rules right on the pages, the rest is in Settings.`,
+      doneText: message<[number]>(
+        ['count'],
+        'Tokens on the site: {count}. Edit tokens and rules right on the pages, the rest is in Settings.'
+      ),
       open: 'Open the site',
     },
     settingsTabs: {
@@ -441,7 +540,7 @@ const dictionary = {
       figma: 'Figma Variables',
       figmaHint:
         'API imports require a token with the file_variables:read scope. If you lack access, upload a variables JSON file.',
-      figmaConnected: (hint: string) => `Token connected (…${hint})`,
+      figmaConnected: message<[string]>(['hint'], 'Token connected (…{hint})'),
       figmaMissing: 'Token not connected',
       figmaTokenVar: 'Environment variable with the token',
       figmaHowTo:
@@ -465,25 +564,27 @@ const dictionary = {
       dropFiles: 'Drop files here or click to choose',
       dropFilesHint: 'JSON, CSS or YAML, several files allowed',
       removeFiles: 'Remove files',
-      chosen: (count: number) => `Files chosen: ${count}`,
+      readFailed: message<[string]>(['name'], 'Could not read “{name}”. Choose the files again.'),
+      chosen: message<[number]>(['count'], 'Files chosen: {count}'),
       paste: 'Or paste the file contents',
       preview: 'Preview import',
+      refreshPreview: 'Refresh preview',
       result: 'Result',
       folder: 'Folder for the files',
       connect: 'Add to project',
       connectHint: 'Update the source and themes entries in the configuration.',
       isNew: 'new',
       exists: 'already exists, will skip',
-      tokens: (count: number) => `tokens: ${count}`,
+      tokens: message<[number]>(['count'], 'tokens: {count}'),
       write: 'Write files',
-      written: (created: number, skipped: number) =>
-        skipped > 0
-          ? `Files written: ${created}, existing skipped: ${skipped}`
-          : `Files written: ${created}`,
+      written: message<[number, number]>(
+        ['created', 'skipped'],
+        'Files written: {created}{skipped, plural, =0 {} other {, existing skipped: #}}'
+      ),
       connected: 'Config updated',
       connectedNothing: 'The files are already in the config',
-      connectFailed: (message: string) => `Import was not saved. ${message}`,
-      changelogFailed: (message: string) => `Could not add a changelog entry: ${message}`,
+      connectFailed: message<[string]>(['message'], 'Import was not saved. {message}'),
+      changelogFailed: message<[string]>(['message'], 'Could not add a changelog entry: {message}'),
       nothing: 'No new files',
     },
     settingsPage: {
@@ -519,6 +620,8 @@ const dictionary = {
         tailwind: 'src/styles/theme.css',
         scss: 'src/styles/_tokens.scss',
         less: 'src/styles/tokens.less',
+        swift: 'src/styles/tokens.swift',
+        android: 'src/styles/tokens.xml',
       },
       project: 'Project',
       name: 'Title',
@@ -540,9 +643,11 @@ const dictionary = {
       languageDownload: 'Download file',
       languageUpload: 'Upload translation',
       languageNeedCode: 'Enter the language code.',
-      languageSaved: (done: number, total: number) =>
-        `Translated: ${done} of ${total}. Press “Save”.`,
-      languageCoverage: (done: number, total: number) => `${done} of ${total}`,
+      languageSaved: message<[number, number]>(
+        ['done', 'total'],
+        'Translated: {done} of {total}. Press “Save”.'
+      ),
+      languageCoverage: message<[number, number]>(['done', 'total'], '{done} of {total}'),
       themes: 'Themes',
       themeName: 'Name',
       themeFiles: 'Files (comma-separated)',
@@ -615,6 +720,7 @@ const dictionary = {
         check_contrast: 'Contrast of a color pair',
         resolve_reference: 'Reference chain of a token',
         get_changelog: 'Token changelog',
+        get_impact: 'Local comparison with HEAD',
       },
       mcpGroup: 'MCP server',
       mcpEnabled: 'MCP server',
@@ -639,6 +745,7 @@ const dictionary = {
       conflict: 'Settings changed. Copy your edits and reload the page.',
       reset: 'Reset',
       unsaved: 'Unsaved',
+      leave: 'Unsaved settings will be lost. Leave this page?',
       cancel: 'Cancel',
     },
   },

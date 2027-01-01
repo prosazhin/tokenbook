@@ -19,7 +19,9 @@ const PageHeader = ({ title, description, action, help, children }: PageHeaderPr
   <header className='tb:flex tb:flex-col tb:gap-y-12'>
     <div className='tb:flex tb:flex-col tb:gap-y-8'>
       <div className='tb:flex tb:flex-wrap tb:items-center tb:justify-between tb:gap-x-12 tb:gap-y-8'>
-        <h1 className='tb:text-h32 tb:text-text-primary tb:tracking-[-0.02em]'>{title}</h1>
+        <h1 className='tb:text-h24 tb:sm-min:text-h32 tb:text-text-primary tb:tracking-[-0.02em] tb:wrap-anywhere'>
+          {title}
+        </h1>
         {(action || help) && (
           <div className='tb:flex tb:items-center tb:gap-x-8'>
             {action}

@@ -1,9 +1,10 @@
 'use client';
 
+import { ArrowRightIcon } from '@heroicons/react/16/solid';
 import { Button, InlineRadio, InlineRadioGroup, Input } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
 import { useRouter } from 'next/navigation';
-import { useState, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import type { FigmaStatus } from '../core/import.ts';
 import type { DetectedTokens, ExtractedTokens } from '../core/onboarding.ts';
 import type { Settings } from '../core/settings.ts';
@@ -13,6 +14,7 @@ import { editRequest } from './edit-request.ts';
 import { useEdit } from './EditContext.tsx';
 import { Label, LabelGroup, ToggleList, ToggleRow } from './form-parts.tsx';
 import ImportForm from './ImportForm.tsx';
+import { TokenbookLogo } from './Logo.tsx';
 import { useSettingsPatch } from './use-settings-patch.ts';
 
 type Source = 'existing' | 'figma' | 'starter' | 'code';
@@ -35,6 +37,8 @@ const splitList = (value: string) =>
     .filter(Boolean);
 
 interface OnboardingProps {
+  connectedSource: 'starter' | string[];
+  starterColor?: string;
   settings: Settings;
   figma: FigmaStatus;
   /** Папки проекта, где нашлись файлы, похожие на токены. */
@@ -62,6 +66,8 @@ const Status = ({ notice }: { notice: Notice }) =>
  * Каждый шаг сразу пишет в файлы проекта, так что страницу можно закрыть на любом месте.
  */
 const Onboarding = ({
+  connectedSource,
+  starterColor,
   settings,
   figma,
   detected,
@@ -84,17 +90,41 @@ const Onboarding = ({
     else url.searchParams.delete('step');
     router.replace(`${url.pathname}${url.search}`, { scroll: false });
   };
+  const titleInput = useRef<HTMLInputElement>(null);
+  const [missingTitle, setMissingTitle] = useState(false);
   const [title, setTitle] = useState(settings.title);
   const [language, setLanguage] = useState<Language>(
     settings.locales.length > 1 ? 'both' : settings.locale
   );
-  const [source, setSource] = useState<Source>(detected.length > 0 ? 'existing' : 'starter');
-  const [paths, setPaths] = useState(detected[0]?.pattern ?? '');
-  const [color, setColor] = useState('#2563eb');
-  const [dark, setDark] = useState(false);
+  const [connected, setConnected] = useState(count ? connectedSource : []);
+  const [source, setSource] = useState<Source>(
+    detected.length > 0 || (connected !== 'starter' && connected.length > 0)
+      ? 'existing'
+      : 'starter'
+  );
+  const [paths, setPaths] = useState(
+    connected === 'starter' ? (detected[0]?.pattern ?? '') : connected.join(', ')
+  );
+  const patterns = splitList(paths);
+  const filesConnected =
+    connected !== 'starter' &&
+    patterns.length > 0 &&
+    patterns.length === connected.length &&
+    patterns.every((pattern, i) => connected[i] === pattern);
+  const [color, setColor] = useState(
+    starterColor && HEX.test(starterColor) ? starterColor : '#2563eb'
+  );
+  const [dark, setDark] = useState(() =>
+    settings.themes.some((theme) => theme.files.includes('tokens/themes/dark.json'))
+  );
+  const [applied, setApplied] = useState({ color, dark });
+  const starterChanged = color !== applied.color || dark !== applied.dark;
   const [codePaths, setCodePaths] = useState(codeFolders[0] ?? 'src');
   const [found, setFound] = useState<ExtractedTokens | null>(null);
+  const [extracted, setExtracted] = useState<string>();
+  const codeCreated = found !== null && extracted === JSON.stringify(found);
   const [tokens, setTokens] = useState(count);
+  const [importedPlan, setImportedPlan] = useState<string>();
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
   if (!edit) return null;
@@ -107,7 +137,11 @@ const Onboarding = ({
     try {
       return await editRequest<Record<string, unknown>>(edit.endpoint, body);
     } catch (error) {
-      setNotice({ text: (error as Error).message, error: true });
+      let text = (error as Error).message;
+      if (body.action === 'onboarding-source') text = t.existingFailed;
+      if (body.action === 'onboarding-scan') text = t.codeScanFailed;
+      if (body.action === 'onboarding-extract') text = t.codeCreateFailed;
+      setNotice({ text, error: true });
       return null;
     } finally {
       setBusy(false);
@@ -115,6 +149,11 @@ const Onboarding = ({
   };
 
   const saveProject = async () => {
+    if (!title.trim()) {
+      setMissingTitle(true);
+      titleInput.current?.focus();
+      return;
+    }
     const locales: Locale[] = language === 'both' ? ['ru', 'en'] : [language];
     const locale: Locale = language === 'both' ? settings.locale : language;
     const ok = await patcher.save({
@@ -126,15 +165,17 @@ const Onboarding = ({
   };
 
   const connectExisting = async () => {
-    const data = await request({ action: 'onboarding-source', source: splitList(paths) });
+    const data = await request({ action: 'onboarding-source', source: patterns });
     if (data) {
+      setConnected(patterns);
+      setExtracted(undefined);
       setTokens(Number(data.tokens));
       setNotice({ text: t.connected(Number(data.tokens)) });
       router.refresh();
     }
   };
 
-  const createStarter = async () => {
+  const createStarter = async (advance = false) => {
     if (!HEX.test(color.trim())) return setNotice({ text: t.starterColorBad, error: true });
     const data = await request({
       action: 'onboarding-starter',
@@ -142,13 +183,18 @@ const Onboarding = ({
       dark,
     });
     if (data) {
+      setApplied({ color, dark });
+      setConnected('starter');
+      setExtracted(undefined);
       setTokens(Number(data.tokens));
       setNotice({ text: t.connected(Number(data.tokens)) });
-      router.refresh();
+      if (advance) setStep(2);
+      else router.refresh();
     }
   };
 
   const scanCode = async () => {
+    setFound(null);
     const data = await request({ action: 'onboarding-scan', paths: splitList(codePaths) });
     if (data) setFound(data.found as ExtractedTokens);
   };
@@ -156,6 +202,9 @@ const Onboarding = ({
   const createFromCode = async () => {
     const data = await request({ action: 'onboarding-extract', paths: splitList(codePaths) });
     if (data) {
+      setConnected([]);
+      setFound(data.found as ExtractedTokens);
+      setExtracted(JSON.stringify(data.found));
       setTokens(Number(data.tokens));
       setNotice({ text: t.connected(Number(data.tokens)) });
       router.refresh();
@@ -174,49 +223,59 @@ const Onboarding = ({
     ? found.colors.length + found.space.length + found.radius.length + found.fontSize.length
     : 0;
 
-  const nav = (next?: () => void | Promise<void>, skip = false) => (
-    <div className='tb:flex tb:flex-wrap tb:items-center tb:gap-12'>
-      {step > 0 && (
-        <Button
-          size='m'
-          color='secondary'
-          theme='border'
-          onClick={() => setStep(step - 1)}
-          className='tb:w-auto!'
-        >
-          {t.back}
-        </Button>
-      )}
-      <Button
-        size='m'
-        color='primary'
-        loading={busy || patcher.busy}
-        onClick={() => void (next ? next() : setStep(step + 1))}
-        className='tb:w-auto!'
-      >
-        {t.next}
-      </Button>
-      {skip && (
-        <Button
-          size='m'
-          color='secondary'
-          theme='ghost'
-          onClick={() => setStep(step + 1)}
-          className='tb:w-auto!'
-        >
-          {t.skip}
-        </Button>
-      )}
-    </div>
-  );
+  const continueWithTokens = () => {
+    if (source === 'code' && !codeCreated) {
+      if (!notice?.error && (!found || foundCount > 0)) {
+        setNotice({ text: found ? t.codeCreateRequired : t.codeScanRequired, error: true });
+      }
+      return;
+    }
+    if (source === 'figma' && !importedPlan) {
+      if (!notice?.error) setNotice({ text: t.importRequired, error: true });
+      return;
+    }
+    if (source === 'existing' && !filesConnected) {
+      if (!notice?.error) {
+        setNotice({ text: patterns.length ? t.existingConnect : t.existingEmpty, error: true });
+      }
+      return;
+    }
+    if (source === 'starter') {
+      if (connected !== 'starter') {
+        if (!notice?.error) setNotice({ text: t.starterRequired, error: true });
+        return;
+      }
+      if (starterChanged) return createStarter(true);
+    }
+    setNotice(null);
+    setStep(2);
+  };
 
   return (
     <div className='tb:fixed tb:inset-0 tb:z-50 tb:overflow-y-auto tb:bg-secondary-50'>
       <div className='tb:flex tb:min-h-full tb:items-center tb:justify-center tb:p-16 tb:desktop:p-40'>
-        <article className='tb:flex tb:w-full tb:max-w-600 tb:flex-col tb:gap-y-24 tb:rounded-16 tb:border tb:border-secondary-200 tb:bg-basic-0 tb:p-24 tb:shadow-lg tb:desktop:p-40'>
+        <article
+          className={clsx(
+            'tb:flex tb:w-full tb:min-w-0 tb:flex-col tb:gap-y-24 tb:rounded-16 tb:border tb:border-secondary-200 tb:bg-basic-0 tb:shadow-lg',
+            step === 0
+              ? 'tb:max-w-480 tb:p-20 tb:sm-min:p-32'
+              : 'tb:max-w-600 tb:p-24 tb:desktop:p-40'
+          )}
+        >
           <header className='tb:flex tb:flex-col tb:gap-y-12'>
+            {step === 0 && (
+              <div className='tb:flex tb:items-center tb:justify-between tb:gap-x-12'>
+                <TokenbookLogo />
+                <span
+                  className='tb:text-t12 tb:text-text-secondary'
+                  aria-hidden
+                >
+                  {t.step(step + 1, STEPS)}
+                </span>
+              </div>
+            )}
             <div
-              className='tb:grid tb:grid-cols-4 tb:gap-4'
+              className='tb:grid tb:grid-cols-3 tb:gap-4'
               role='progressbar'
               aria-valuemin={1}
               aria-valuemax={STEPS}
@@ -233,27 +292,66 @@ const Onboarding = ({
                 />
               ))}
             </div>
-            <p className='tb:text-t14 tb:text-text-secondary'>
-              {t.step(step + 1, STEPS)} · {t.steps[step]}
-            </p>
-            <h1 className='tb:text-h32 tb:text-text-primary tb:tracking-[-0.02em]'>{t.title}</h1>
-            {step === 0 && <p className='tb:text-t16 tb:text-text-primary'>{t.lead}</p>}
+            {step === 0 ? (
+              <div className='tb:mt-8 tb:flex tb:flex-col tb:gap-y-8'>
+                <h1 className='tb:text-h24 tb:sm-min:text-h32 tb:text-text-primary tb:tracking-[-0.02em]'>
+                  {t.projectTitle}
+                </h1>
+                <p className='tb:text-t14 tb:text-text-secondary'>{t.lead}</p>
+              </div>
+            ) : (
+              <>
+                <p className='tb:text-t14 tb:text-text-secondary'>
+                  {t.step(step + 1, STEPS)} <span className='tb:ml-8'>{t.steps[step]}</span>
+                </p>
+                <h1 className='tb:text-h32 tb:text-text-primary tb:tracking-[-0.02em]'>
+                  {t.title}
+                </h1>
+              </>
+            )}
           </header>
 
           {step === 0 && (
-            <section className='tb:flex tb:flex-col tb:gap-y-16'>
-              <p className='tb:text-t16 tb:text-text-primary'>{t.projectLead}</p>
-              <Label text={t.name}>
-                <Input size='m'>
+            <form
+              className='tb:flex tb:flex-col tb:gap-y-20'
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!patcher.busy) void saveProject();
+              }}
+            >
+              <Label
+                text={t.name}
+                description={
+                  missingTitle ? (
+                    <Status notice={{ text: t.nameRequired, error: true }} />
+                  ) : (
+                    t.projectLead
+                  )
+                }
+              >
+                <Input
+                  size='m'
+                  disabled={patcher.busy}
+                  error={missingTitle}
+                >
                   <Input.Control
+                    ref={titleInput}
+                    aria-label={t.name}
+                    aria-invalid={missingTitle}
                     value={title}
-                    onChange={setTitle}
+                    onChange={(value) => {
+                      setMissingTitle(false);
+                      patcher.setError(null);
+                      setTitle(value);
+                    }}
                   />
                 </Input>
               </Label>
               <LabelGroup text={t.language}>
                 <InlineRadioGroup
-                  size='s'
+                  size='m'
+                  className='tb:w-full! tb:*:w-full'
+                  disabled={patcher.busy}
                   value={language}
                   onChange={(value) => setLanguage(value as Language)}
                   aria-label={t.language}
@@ -261,6 +359,8 @@ const Onboarding = ({
                   {(['ru', 'en', 'both'] as const).map((value) => (
                     <InlineRadio
                       key={value}
+                      name='site-language'
+                      className='tb:flex-1 tb:px-4!'
                       value={value}
                     >
                       {t.languages[value]}
@@ -269,8 +369,18 @@ const Onboarding = ({
                 </InlineRadioGroup>
               </LabelGroup>
               <Status notice={patcher.error ? { text: patcher.error, error: true } : null} />
-              {nav(saveProject)}
-            </section>
+              <Button
+                type='submit'
+                size='m'
+                color='primary'
+                disabled={patcher.busy}
+                loading={patcher.busy}
+                rightIcon={ArrowRightIcon}
+                className='tb:w-full'
+              >
+                {t.chooseTokens}
+              </Button>
+            </form>
           )}
 
           {step === 1 && (
@@ -281,8 +391,10 @@ const Onboarding = ({
                   <li key={item}>
                     <button
                       type='button'
+                      disabled={busy}
                       aria-pressed={source === item}
                       onClick={() => {
+                        if (source !== item) setImportedPlan(undefined);
                         setSource(item);
                         setNotice(null);
                       }}
@@ -316,32 +428,47 @@ const Onboarding = ({
                             size='s'
                             color='secondary'
                             theme={paths === item.pattern ? 'light' : 'border'}
-                            onClick={() => setPaths(item.pattern)}
+                            disabled={busy}
+                            onClick={() => {
+                              setPaths(item.pattern);
+                              setNotice(null);
+                            }}
                             className='tb:w-auto!'
                           >
-                            {`${item.pattern} · ${t.folderTokens(item.files, item.tokens)}`}
+                            {`${item.pattern} (${t.folderTokens(item.files, item.tokens)})`}
                           </Button>
                         ))}
                       </div>
                     </div>
                   ) : (
-                    <p className='tb:text-t14 tb:text-text-primary'>{t.existingNone}</p>
+                    !filesConnected && (
+                      <p className='tb:text-t14 tb:text-text-primary'>{t.existingNone}</p>
+                    )
                   )}
                   <Label text={t.existingPath}>
-                    <Input size='s'>
+                    <Input
+                      size='s'
+                      disabled={busy}
+                    >
                       <Input.Control
                         value={paths}
                         placeholder='design/tokens/*.json'
-                        onChange={setPaths}
+                        onChange={(value) => {
+                          setPaths(value);
+                          setNotice(null);
+                        }}
                       />
                     </Input>
                   </Label>
+                  {connected === 'starter' && (
+                    <p className='tb:text-t14 tb:text-text-secondary'>{t.existingReplace}</p>
+                  )}
                   <div>
                     <Button
                       size='s'
                       color='primary'
                       loading={busy}
-                      disabled={splitList(paths).length === 0}
+                      disabled={busy || !patterns.length || filesConnected}
                       onClick={() => void connectExisting()}
                       className='tb:w-auto!'
                     >
@@ -351,16 +478,52 @@ const Onboarding = ({
                 </div>
               )}
 
-              {source === 'figma' && <ImportForm figma={figma} />}
+              {source === 'figma' && (
+                <ImportForm
+                  figma={figma}
+                  onImport={(state) => {
+                    setNotice(null);
+                    if (state !== 'changed') setBusy(state === 'pending');
+                    if (state === 'pending') return;
+                    if (typeof state === 'string' || state.connectError) {
+                      setImportedPlan(undefined);
+                      return;
+                    }
+                    if (!state.written) {
+                      // Повторный просмотр может только подтвердить уже записанный набор.
+                      setImportedPlan((saved) =>
+                        saved === state.planId && state.files.every((file) => file.exists)
+                          ? saved
+                          : undefined
+                      );
+                      return;
+                    }
+                    setImportedPlan(undefined);
+                    if (!state.written.length) return;
+                    if (state.catalogCount === undefined) {
+                      setNotice({ text: t.importDetached, error: true });
+                      return;
+                    }
+                    setTokens(state.catalogCount);
+                    setImportedPlan(state.planId);
+                  }}
+                />
+              )}
 
               {source === 'starter' && (
                 <div className='tb:flex tb:flex-col tb:gap-y-12'>
                   <Label text={t.starterColor}>
-                    <Input size='s'>
+                    <Input
+                      size='s'
+                      disabled={busy}
+                    >
                       <Input.Control
                         value={color}
                         placeholder='#2563eb'
-                        onChange={setColor}
+                        onChange={(value) => {
+                          setColor(value);
+                          setNotice(null);
+                        }}
                       />
                     </Input>
                   </Label>
@@ -368,7 +531,11 @@ const Onboarding = ({
                     <ToggleRow
                       title={t.starterDark}
                       checked={dark}
-                      onChange={setDark}
+                      disabled={busy}
+                      onChange={(value) => {
+                        setDark(value);
+                        setNotice(null);
+                      }}
                     />
                   </ToggleList>
                   <div>
@@ -376,6 +543,7 @@ const Onboarding = ({
                       size='s'
                       color='primary'
                       loading={busy}
+                      disabled={busy || (connected === 'starter' && !starterChanged)}
                       onClick={() => void createStarter()}
                       className='tb:w-auto!'
                     >
@@ -389,13 +557,18 @@ const Onboarding = ({
                 <div className='tb:flex tb:flex-col tb:gap-y-12'>
                   <p className='tb:text-t14 tb:text-text-primary'>{t.codeHint}</p>
                   <Label text={t.codePaths}>
-                    <Input size='s'>
+                    <Input
+                      size='s'
+                      disabled={busy}
+                    >
                       <Input.Control
                         value={codePaths}
                         placeholder='src'
                         onChange={(value) => {
                           setCodePaths(value);
                           setFound(null);
+                          setExtracted(undefined);
+                          setNotice(null);
                         }}
                       />
                     </Input>
@@ -406,7 +579,7 @@ const Onboarding = ({
                       color='secondary'
                       theme='border'
                       loading={busy && !found}
-                      disabled={splitList(codePaths).length === 0}
+                      disabled={busy || splitList(codePaths).length === 0}
                       onClick={() => void scanCode()}
                       className='tb:w-auto!'
                     >
@@ -417,6 +590,7 @@ const Onboarding = ({
                         size='s'
                         color='primary'
                         loading={busy}
+                        disabled={busy || codeCreated}
                         onClick={() => void createFromCode()}
                         className='tb:w-auto!'
                       >
@@ -441,7 +615,28 @@ const Onboarding = ({
               )}
 
               <Status notice={notice} />
-              {nav()}
+              <div className='tb:flex tb:flex-wrap tb:items-center tb:gap-12'>
+                <Button
+                  size='m'
+                  color='secondary'
+                  theme='border'
+                  disabled={busy}
+                  onClick={() => setStep(0)}
+                  className='tb:w-auto!'
+                >
+                  {t.back}
+                </Button>
+                <Button
+                  size='m'
+                  color='primary'
+                  disabled={busy || patcher.busy}
+                  loading={(busy && source !== 'figma') || patcher.busy}
+                  onClick={() => void continueWithTokens()}
+                  className='tb:w-auto!'
+                >
+                  {t.next}
+                </Button>
+              </div>
             </section>
           )}
 

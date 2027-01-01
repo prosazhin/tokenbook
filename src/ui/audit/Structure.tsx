@@ -99,7 +99,7 @@ export const GraphBlock = ({ data, a, link }: AuditProps & { data: GraphAudit })
                     link={link}
                   />
                 ))}
-                <code className='tb:text-t12 tb:text-text-secondary'>{pair.css.join(' · ')}</code>
+                <code className='tb:text-t12 tb:text-text-secondary'>{pair.css.join(', ')}</code>
               </li>
             )}
           />

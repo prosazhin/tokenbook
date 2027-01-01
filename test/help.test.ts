@@ -3,14 +3,16 @@ import { describe, it } from 'node:test';
 import { checkTokens } from '../src/core/check.ts';
 import { AUDIT_CHECKS } from '../src/core/features.ts';
 import { initFiles, parseHex } from '../src/core/init.ts';
-import { getHelpMessages, HELP_TOPICS } from '../src/i18n-help.ts';
+import { getHelpMessages, HELP_TOPICS, helpAnchor, type HelpTopic } from '../src/i18n-help.ts';
+import { BUILT_IN_LOCALES, BUNDLED_LOCALES } from '../src/i18n-locales.ts';
 import { resolvedConfig } from './helpers.ts';
 
 describe('help', () => {
-  it('has every topic in both languages with unique block ids', () => {
+  it('has every topic in every bundled language with unique block ids', () => {
     const english = getHelpMessages('en');
-    for (const locale of ['ru', 'en']) {
+    for (const locale of [...BUILT_IN_LOCALES, ...BUNDLED_LOCALES]) {
       const help = getHelpMessages(locale);
+      if (locale !== 'en') assert.notEqual(help.title, english.title);
       for (const topic of HELP_TOPICS) {
         const { title, lead, blocks } = help.topics[topic];
         assert.ok(title && lead && blocks.length > 0, `${locale}/${topic}`);
@@ -24,8 +26,29 @@ describe('help', () => {
     }
   });
 
-  it('uses a token format example that passes check in both languages', async () => {
-    for (const locale of ['ru', 'en']) {
+  it('links related instructions to existing sections in every bundled language', () => {
+    for (const locale of [...BUILT_IN_LOCALES, ...BUNDLED_LOCALES]) {
+      const { topics } = getHelpMessages(locale);
+      const anchors = new Set<string>(HELP_TOPICS);
+      for (const topic of HELP_TOPICS) {
+        const { blocks }: HelpTopic = topics[topic];
+        for (const { id, related } of blocks) {
+          const anchor = helpAnchor(topic, id);
+          assert.ok(!anchors.has(anchor), anchor);
+          anchors.add(anchor);
+          if (!related) continue;
+          assert.ok(related.label.trim(), anchor);
+          assert.ok(
+            topics[related.topic].blocks.some((b) => b.id === related.block),
+            anchor
+          );
+        }
+      }
+    }
+  });
+
+  it('uses a token format example that passes check in every bundled language', async () => {
+    for (const locale of [...BUILT_IN_LOCALES, ...BUNDLED_LOCALES]) {
       const example = getHelpMessages(locale).topics.tokens.blocks.find(
         ({ id }) => id === 'format'
       );
@@ -39,7 +62,7 @@ describe('help', () => {
   });
 
   it('describes every audit check under its own anchor', () => {
-    for (const locale of ['ru', 'en']) {
+    for (const locale of [...BUILT_IN_LOCALES, ...BUNDLED_LOCALES]) {
       const ids = getHelpMessages(locale).topics.audit.blocks.map((block) => block.id);
       for (const check of AUDIT_CHECKS) assert.ok(ids.includes(check), `${locale}: ${check}`);
     }

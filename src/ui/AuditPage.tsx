@@ -105,6 +105,8 @@ const AuditPage = async ({
   t,
 }: AuditPageProps) => {
   // Настройка путей к коду нужна только в `dev`: в статичный сайт её код (запросы к серверу правки) не попадает.
+  const AskAssistant =
+    process.env.TOKENBOOK_BUILD === '1' ? null : (await import('./Assistant.tsx')).AskAssistant;
   const UsageSetup =
     process.env.TOKENBOOK_BUILD === '1' ? null : (await import('./audit/UsageSetup.tsx')).default;
   const a = getAuditMessages(model);
@@ -316,6 +318,36 @@ const AuditPage = async ({
               stat={summary[id]}
               fix={advice[id]}
             >
+              {AskAssistant && level !== 'ok' && (
+                <AskAssistant
+                  check={id}
+                  label={a.checks[id].title}
+                  summary={summary[id]}
+                  pairs={
+                    id === 'text'
+                      ? audit.text?.pairs
+                          .flatMap((pair) =>
+                            Object.entries(pair.results).flatMap(([mode, v]) =>
+                              v.ratio !== null && !v.aa
+                                ? [
+                                    {
+                                      mode,
+                                      text: pair.text,
+                                      background: pair.background,
+                                      ratio: v.ratio,
+                                      fg: v.text,
+                                      bg: v.background,
+                                    },
+                                  ]
+                                : []
+                            )
+                          )
+                          .sort((a, b) => a.ratio - b.ratio)
+                          .slice(0, 4)
+                      : undefined
+                  }
+                />
+              )}
               {blocks[id]()}
             </CheckSection>
             {id === 'text' && apca}

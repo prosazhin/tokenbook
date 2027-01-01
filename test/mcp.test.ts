@@ -147,6 +147,15 @@ describe('mcp', () => {
     assert.deepEqual(chain.dark.chain, ['color.bg', 'color.black']);
   });
 
+  it('matches equivalent theme colours without treating a composite as exact', async () => {
+    const found = JSON.parse((await call('find_tokens', { query: 'rgb(0 0 0)' })).text);
+    assert.equal(found.find((item: { id: string }) => item.id === 'color.bg')?.value, '#000000');
+    const translucent = 'rgb(255 255 255 / 0.5)';
+    assert.deepEqual(JSON.parse((await call('find_tokens', { query: translucent })).text), []);
+    const near = JSON.parse((await call('nearest_token', { value: translucent })).text);
+    assert.equal(near.find((item: { id: string }) => item.id === 'color.white')?.exact, false);
+  });
+
   it('collects rules from general to the token', async () => {
     const rules = JSON.parse((await call('get_rules', { id: 'color.text.primary' })).text);
     assert.deepEqual(
@@ -307,4 +316,84 @@ describe('mcp', () => {
     assert.match(missing.text, /Token not found/);
     assert.equal((await call('nope', {})).error, true);
   });
+});
+
+it('validates missing arguments and distinguishes unavailable themes, unsupported colors and unknown tools', async () => {
+  for (const [name, args, reason] of [
+    ['get_token', {}, /Token not found/],
+    ['check_contrast', { mode: 'other' }, /Unknown theme/],
+    ['resolve_reference', { id: 'color.bg', mode: 'other' }, /Unknown theme/],
+    ['nearest_token', {}, /Not a colour/],
+    ['get_token', [], /Expected an object/],
+  ] as const) {
+    const result = await call(name, args);
+    assert.equal(result.error, true);
+    assert.match(result.text, reason);
+  }
+  assert.match(JSON.parse((await call('check_contrast', {})).text).light.error, /sRGB/);
+  assert.equal(JSON.parse((await call('list_tokens', { type: 'dimension' })).text).total, 0);
+  assert.deepEqual(JSON.parse((await call('find_tokens', {})).text), []);
+  const failure = await handleMcpHttp(
+    async () => {
+      throw new Error('unreadable');
+    },
+    { method: 'tools/list', id: null }
+  );
+  assert.deepEqual(failure.body, {
+    id: null,
+    jsonrpc: '2.0',
+    error: { code: -32603, message: 'unreadable' },
+  });
+  const response = await handleMcpMessage(
+    async () => {
+      throw 'not ready';
+    },
+    { id: 1, method: 'tools/call' }
+  );
+  assert.match(JSON.stringify(response), /not ready/);
+});
+
+it('keeps both sides of a rename in MCP history and omits unrelated entries', async () => {
+  const title = { title: 'test', count: 1 };
+  const old = {
+    id: 'color.old',
+    type: 'color',
+    cssVar: '--color-old',
+    values: { default: { css: '#ffffff' } },
+  };
+  const next = { ...old, id: 'color.white', cssVar: '--color-white', replaces: old.id };
+  const entry = {
+    format: 1 as const,
+    id: 'rename',
+    from: title,
+    to: title,
+    added: [next],
+    removed: [old],
+    changed: [],
+  };
+  const data = {
+    ...model,
+    changelog: [
+      entry,
+      { ...entry, id: 'other', added: [{ ...old, id: 'color.black' }], removed: [] },
+    ],
+  };
+  for (const [id, count] of [
+    [undefined, 2],
+    ['color.old', 1],
+    ['color.white', 1],
+    ['color.gray', 0],
+  ] as const) {
+    const response = (await handleMcpMessage(async () => data, {
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'get_changelog', arguments: { id } },
+    })) as { result: { content: { text: string }[] } };
+    const result = JSON.parse(response.result.content[0].text);
+    assert.equal(result.total, count);
+    if (count) {
+      assert.equal(result.items[0].added[0].replaces, old.id);
+      assert.equal(result.items[0].removed[0].id, old.id);
+    }
+  }
 });

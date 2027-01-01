@@ -175,6 +175,8 @@ export interface BuildOptions {
   preview?: boolean;
   /** При сравнении токенов журнал не нужен. */
   skipChangelog?: boolean;
+  /** Прямые ссылки составных значений в каждой теме для diff --impact. */
+  includeReferences?: boolean;
   /** В редакторе позволяет проверить подготовленный JSON перед записью. */
   readTokenFile?: (file: string) => Promise<string>;
   /** Позволяет собрать модель из уже зафиксированного списка файлов. */
@@ -190,7 +192,13 @@ export async function buildModel(
 
 async function buildModelFromFiles(
   config: ResolvedConfig,
-  { preview = false, skipChangelog = false, readTokenFile, resolveTokenFiles }: BuildOptions = {}
+  {
+    preview = false,
+    skipChangelog = false,
+    includeReferences,
+    readTokenFile,
+    resolveTokenFiles,
+  }: BuildOptions = {}
 ): Promise<TokenbookModel> {
   const themedIds = new Set<string>();
   const documents = new Map<string, ReturnType<typeof resolveDocument>>();
@@ -233,8 +241,10 @@ async function buildModelFromFiles(
     for (const [mode, { tokens: definitions, resolveToken }] of documents) {
       try {
         const resolved = resolveToken(raw.id);
+        const value = toModeValue(resolved, definitions.get(raw.id)?.value);
+        if (includeReferences && resolved.references.length) value.references = resolved.references;
         Object.defineProperty(modeValues, mode, {
-          value: toModeValue(resolved, definitions.get(raw.id)?.value),
+          value,
           enumerable: true,
           configurable: true,
           writable: true,

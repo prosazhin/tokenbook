@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { cssBlocks, GENERATE_FILES, generateFile } from '../core/css.ts';
+import { cssBlocks, GENERATE_FILES, generateFile, TailwindConflictError } from '../core/css.ts';
 import type { TokenbookModel } from '../core/types.ts';
 import { modeTitle, type Messages } from '../i18n.ts';
 import ContextTabs from './ContextTabs.tsx';
@@ -20,20 +20,25 @@ const CssPage = async ({ model, t }: CssPageProps) => {
   const GenerateSave =
     process.env.TOKENBOOK_BUILD === '1' ? null : (await import('./GenerateSave.tsx')).default;
   const blocks = cssBlocks(model);
-  const files = model.generate.flatMap((item) => {
+  let conflict: string | undefined;
+  const files: { name: string; content: string }[] = [];
+  for (const item of model.generate) {
     const path = item.path?.trim();
     const name = path && !/[\\/]$/.test(path) ? basename(path) : GENERATE_FILES[item.format];
-    const main = { name, content: generateFile(model, item.format) };
+    try {
+      files.push({ name, content: generateFile(model, item.format) });
+    } catch (error) {
+      if (!(error instanceof TailwindConflictError)) throw error;
+      conflict = error.message;
+      continue;
+    }
     // CSS с несколькими темами — ещё и по одной теме: блок можно скопировать отдельно.
-    if (item.format !== 'css' || blocks.length < 2) return [main];
-    return [
-      main,
-      ...blocks.map((block) => ({
-        name: modeTitle(block.mode, model),
-        content: block.css,
-      })),
-    ];
-  });
+    if (item.format === 'css' && blocks.length > 1) {
+      for (const block of blocks) {
+        files.push({ name: modeTitle(block.mode, model), content: block.css });
+      }
+    }
+  }
 
   return (
     <article className='tb:flex tb:flex-col tb:gap-y-32'>
@@ -45,6 +50,14 @@ const CssPage = async ({ model, t }: CssPageProps) => {
         <GenerateSave
           items={model.generate.map((item) => ({ format: item.format, path: item.path ?? '' }))}
         />
+      )}
+      {conflict && (
+        <p
+          role='alert'
+          className='tb:text-t14 tb:text-danger-300 tb:break-words'
+        >
+          {conflict}
+        </p>
       )}
       <ContextTabs
         files={files}

@@ -506,7 +506,11 @@ export function publishedModel(model: TokenbookModel): TokenbookModel {
       modes: Object.fromEntries(
         Object.entries(token.modes).map(([mode, value]) => [
           mode,
-          { ...value, aliases: known(value.aliases) },
+          {
+            ...value,
+            aliases: known(value.aliases),
+            ...(value.references && { references: known(value.references) }),
+          },
         ])
       ),
     })),

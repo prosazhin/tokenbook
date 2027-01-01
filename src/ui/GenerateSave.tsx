@@ -19,6 +19,7 @@ const FORMATS = GENERATE_FORMATS;
 const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
   const edit = useEdit();
   const router = useRouter();
+  const [incoming, setIncoming] = useState(items);
   const [saved, setSaved] = useState(items);
   const [value, setValue] = useState(items);
   const [busy, setBusy] = useState(false);
@@ -34,6 +35,16 @@ const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
         list.findIndex((item) => item.format === format && item.path === path) === index
     );
   const dirty = JSON.stringify(clean) !== JSON.stringify(saved);
+  const conflict = dirty && JSON.stringify(saved) !== JSON.stringify(items);
+  if (incoming !== items && !conflict) {
+    setIncoming(items);
+    if (!dirty && JSON.stringify(saved) !== JSON.stringify(items)) {
+      setValue(items);
+      setSaved(items);
+      setResult(null);
+      setError(null);
+    }
+  }
   const filled = clean.some((item) => item.path !== '');
 
   /** Один проход без промежуточных состояний: кнопка в загрузке, пока пишутся настройки и файлы; страница обновляется один раз в конце. */
@@ -76,6 +87,27 @@ const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
       hint={t.generateHint}
     >
       <div className='tb:flex tb:flex-col tb:gap-y-12'>
+        {conflict && (
+          <details className='tb:text-t14'>
+            <summary className='tb:cursor-pointer'>
+              {all.edit.external} {all.edit.compareDisk}
+            </summary>
+            <pre className='tb:my-8 tb:whitespace-pre-wrap tb:break-all'>
+              {JSON.stringify(items, null, 2)}
+            </pre>
+            <Button
+              size='s'
+              theme='border'
+              onClick={() => {
+                setSaved(items);
+                setValue(items);
+                setError(null);
+              }}
+            >
+              {all.edit.useDisk}
+            </Button>
+          </details>
+        )}
         <GenerateFields
           formats={FORMATS}
           value={value}
@@ -120,7 +152,7 @@ const GenerateSave = ({ items }: { items: GenerateItem[] }) => {
             size='m'
             color='primary'
             loading={busy}
-            disabled={busy || (!filled && !dirty)}
+            disabled={busy || conflict || edit.stale || (!filled && !dirty)}
             onClick={() => void run()}
             className='tb:w-auto!'
           >

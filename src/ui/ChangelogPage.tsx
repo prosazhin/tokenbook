@@ -1,3 +1,6 @@
+import type { ImpactView } from '../core/impact-view.ts';
+import PageTabs from './PageTabs.tsx';
+import ImpactPanel from './ImpactPanel.tsx';
 import { Badge } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
 import type { ReactNode } from 'react';
@@ -14,6 +17,7 @@ interface ChangelogPageProps {
   model: TokenbookModel;
   route: string;
   t: Messages;
+  impact?: ImpactView;
 }
 
 const Value = ({
@@ -68,7 +72,7 @@ const Table = ({ head, children }: { head: string[]; children: ReactNode }) => (
 );
 
 /** Журнал изменений: правки по дням и именованные записи, новые первыми. */
-const ChangelogPage = ({ model, route, t }: ChangelogPageProps) => {
+const ChangelogPage = ({ model, route, t, impact }: ChangelogPageProps) => {
   const current = new Map(modelTokens(model).map((item) => [item.token.id, item]));
   // Токен, который есть сейчас, — ссылкой на карточку; удалённый — просто именем.
   const name = (id: string, removed = false) => {
@@ -100,13 +104,8 @@ const ChangelogPage = ({ model, route, t }: ChangelogPageProps) => {
     else groups.set(key, [entry]);
   }
 
-  return (
-    <article className='tb:flex tb:flex-col tb:gap-y-48'>
-      <PageHeader
-        title={t.changelog}
-        description={t.changelogLead}
-      />
-
+  const history = (
+    <div className='tb:flex tb:flex-col tb:gap-y-48'>
       {[...groups].map(([key, entries]) => {
         const daily = key.startsWith('day:');
         const Category = daily ? 'h4' : 'h3';
@@ -335,6 +334,54 @@ const ChangelogPage = ({ model, route, t }: ChangelogPageProps) => {
           </section>
         );
       })}
+    </div>
+  );
+  const labels = t.impact;
+  const compare = model.preview || impact;
+  return (
+    <article className='tb:flex tb:flex-col tb:gap-y-24'>
+      <PageHeader
+        title={t.changelog}
+        description={compare ? undefined : t.changelogLead}
+      />
+      {compare ? (
+        <PageTabs
+          label={t.changelog}
+          tabs={[
+            {
+              label: model.preview ? labels.draft : labels.published,
+              content: (
+                <ImpactPanel
+                  route={route}
+                  initial={impact}
+                  labels={labels}
+                  site={{
+                    before: t.before,
+                    after: t.after,
+                    theme: t.theme,
+                    light: t.light,
+                    dark: t.dark,
+                    usage: t.inCode,
+                    copy: t.copy,
+                    copied: t.copied,
+                  }}
+                />
+              ),
+            },
+            {
+              label: labels.history,
+              hash: 'history',
+              content: groups.size ? (
+                history
+              ) : (
+                <p className='tb:text-t14 tb:text-text-secondary'>{labels.emptyHistory}</p>
+              ),
+            },
+          ]}
+        />
+      ) : (
+        history
+      )}
     </article>
   );
 };

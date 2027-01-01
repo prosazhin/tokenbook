@@ -7,6 +7,8 @@ export const searchLabels = (t: Messages, locale: MessageLocale) => ({
   search: t.search,
   placeholder: t.searchPlaceholder,
   empty: t.searchEmpty,
+  loadError: t.searchLoadError,
+  retry: t.cardRetry,
   nearest: t.searchNearest,
   clear: t.searchClear,
   start: getUiMessages(locale).searchStart,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { symlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { diffModels, formatDiffMarkdown } from '../src/core/diff.ts';
@@ -177,7 +177,7 @@ describe('diffModels', () => {
       }
     );
     const md = formatDiffMarkdown(diff);
-    assert.match(md, /^# Token changes: v1 → v2\n\n2 added, 1 removed, 1 changed · 5 → 6 tokens/);
+    assert.match(md, /^# Token changes: v1 → v2\n\n2 added, 1 removed, 1 changed, 5 → 6 tokens/);
     assert.match(md, /## Added \(2\)\n\n\| Token \| CSS variable \| Value \|/);
     assert.match(md, /\| space\.3 \| `--space-3` \| `12px` \|/);
     assert.match(md, /## Removed \(1\)/);
@@ -253,6 +253,17 @@ describe('cli diff', () => {
     );
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /git archive nope failed/);
+    const file = join(dir, '..design/tokenbook.config.json');
+    const live = join(dir, '..design/tokens/a.json');
+    symlinkSync(live, join(dir, '..design/live.json'));
+    for (const source of [live, 'live.json']) {
+      writeFileSync(file, JSON.stringify({ source: [source] }));
+      git('add', '.');
+      git('commit', '-qm', 'external source');
+      const result = cli('diff', '--config', file, '--git', 'HEAD');
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /outside Git snapshot/);
+    }
   });
 
   it('explains missing arguments', () => {

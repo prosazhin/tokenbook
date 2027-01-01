@@ -15,6 +15,8 @@ import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { promisify } from 'node:util';
 import { writeContext } from '../src/core/project-assets.ts';
+import { loadTokenbook } from '../src/core/load.ts';
+import { modelTokens } from '../src/core/tree.ts';
 import type { ContextJson } from '../src/core/context.ts';
 import type { SearchIndex } from '../src/core/search.ts';
 import type { TokenCardData } from '../src/ui/TokenDialog.tsx';
@@ -232,7 +234,7 @@ describe('cli', () => {
     const result = cli('audit', '--config', CONFIG);
     assert.equal(result.status, 1);
     assert.match(result.stdout, /✖ Text contrast/);
-    assert.match(result.stdout, /\d+ failing, \d+ to review · \d+ checks/);
+    assert.match(result.stdout, /\d+ failing, \d+ to review, \d+ checks/);
     const json = JSON.parse(cli('audit', '--json', '--config', CONFIG).stdout);
     assert.equal(json.failing, true);
     assert.ok(json.nonText.items.length > 0);
@@ -883,9 +885,17 @@ require('node:module').syncBuiltinESMExports();
           context: { files: { 'llms-full.txt': false } },
         },
         'tokens.json': {
-          space: { $type: 'dimension', base: { $value: px(4) }, gap: { $ref: '#/space/base' } },
+          space: {
+            $type: 'dimension',
+            base: { $value: '{private.gap}' },
+            gap: { $ref: '#/space/base' },
+          },
           layout: { $extends: '{space}' },
-          private: { $type: 'dimension', gap: { $value: px(77) } },
+          private: {
+            $type: 'dimension',
+            gap: { $value: px(4) },
+            back: { $value: '{space.base}' },
+          },
         },
         'pages/01-start.md': '# Start here\n\nUse {space.gap}.\n\n## Step\n\nText.\n',
         'rules/index.md': 'Internal rules only.',
@@ -913,10 +923,25 @@ require('node:module').syncBuiltinESMExports();
       assert.doesNotMatch(html, /private\.gap|Internal rules only/);
       assert.match(html, /\/tokenbook-cards\/en/);
       const cardDir = join(out, 'tokenbook-cards/en');
-      const cards = readdirSync(cardDir).flatMap((file) =>
-        Object.keys((JSON.parse(readFileSync(join(cardDir, file), 'utf8')) as TokenCardData).tokens)
-      );
-      assert.deepEqual(cards.sort(), ['layout.base', 'layout.gap', 'space.base', 'space.gap']);
+      const cards = readdirSync(cardDir).flatMap((file) => {
+        const text = readFileSync(join(cardDir, file), 'utf8');
+        assert.doesNotMatch(text, /private\.(gap|back)/);
+        return Object.values((JSON.parse(text) as TokenCardData).tokens);
+      });
+      assert.deepEqual(cards.map(({ id }) => id).sort(), [
+        'layout.base',
+        'layout.gap',
+        'space.base',
+        'space.gap',
+      ]);
+      const base = cards.find(({ id }) => id === 'space.base')!;
+      assert.equal(base.modes.default.css, '4px');
+      assert.deepEqual(base.modes.default.aliases, []);
+      assert.deepEqual(base.references, []);
+      assert.ok(base.referencedBy.includes('layout.gap'));
+      const linked = cards.find(({ id }) => id === 'layout.gap')!;
+      assert.deepEqual(linked.references, ['space.base']);
+      assert.deepEqual(linked.modes.default.aliases, ['space.base']);
       assert.equal(existsSync(join(out, 'rules')), false);
       assert.equal(existsSync(join(out, 'llms-full.txt')), false);
       const search = JSON.parse(
@@ -1017,7 +1042,7 @@ require('node:module').syncBuiltinESMExports();
       const { revision: baseRevision } = await (await get(`${path}?token=space.base`)).json();
       const index = await get('/tokenbook-search/en.json');
       assert.equal(index.status, 200);
-      assert.deepEqual((await index.json()).tokens, [['space.base', 0, 'dimension', '8px']]);
+      assert.deepEqual((await index.json()).tokens, [['space.base', 0, 'dimension', '8px', 1]]);
       const context = await get('/tokens.json');
       assert.equal(context.status, 200);
       assert.match(context.headers.get('content-type') ?? '', /^application\/json/);
@@ -1046,10 +1071,9 @@ require('node:module').syncBuiltinESMExports();
       assert.equal((await request(create, { origin })).status, 403);
       const competing = await Promise.all([request(create, allowed), request(create, allowed)]);
       assert.deepEqual(competing.map((response) => response.status).sort(), [200, 400]);
-      assert.match(
-        (await competing.find((response) => response.status === 400)!.json()).error,
-        /Token already exists: space.gap/
-      );
+      const duplicate = await competing.find((response) => response.status === 400)!.json();
+      assert.match(duplicate.error, /Token already exists: space.gap/);
+      assert.equal(duplicate.code, 'token-exists');
       assert.equal(
         (
           await request(
@@ -1064,7 +1088,7 @@ require('node:module').syncBuiltinESMExports();
       assert.equal((await request(remove, { origin })).status, 403);
       assert.equal((await request(remove, allowed)).status, 200);
       assert.deepEqual((await (await get('/tokenbook-search/en.json')).json()).tokens, [
-        ['space.base', 0, 'dimension', '8px'],
+        ['space.base', 0, 'dimension', '8px', 1],
       ]);
       assert.deepEqual(
         JSON.parse(readFileSync(join(dir, 'exports/tokens.json'), 'utf8')).tokens,
@@ -1256,6 +1280,40 @@ require('node:module').syncBuiltinESMExports();
     assert.equal(run('init').status, 1);
   });
 
+  for (const mode of ['--yes', '--terminal']) {
+    it(`uses an existing base without starter dependencies during init ${mode}`, async () => {
+      const base = JSON.stringify({ gap: { $type: 'dimension', $value: px(8) } });
+      const dir = await fixture({
+        'tokens/base.json': base,
+        ...(mode === '--terminal' ? { 'rules/index.md': 'Use {gap}.' } : {}),
+      });
+      const bin = join(process.cwd(), 'bin/tokenbook.mjs');
+      const init = spawnSync(process.execPath, [bin, 'init', mode], {
+        cwd: dir,
+        encoding: 'utf8',
+        input: mode === '--terminal' ? '1\nn\nSite\n1\n#123456\ny\n1\ny\nn\ny\n' : '',
+      });
+      assert.equal(init.status, 0, init.stderr || init.stdout);
+      assert.match(init.stdout, /skipped tokens\/base.json/);
+      const check = spawnSync(process.execPath, [bin, 'check'], { cwd: dir, encoding: 'utf8' });
+      assert.equal(check.status, 0, check.stderr || check.stdout);
+      assert.match(check.stdout, /0 errors, 0 warnings/);
+      const config = join(dir, 'tokenbook.config.json');
+      const raw = JSON.parse(readFileSync(config, 'utf8'));
+      for (const key of ['contrast', 'themes', 'themeSurface']) assert.ok(!(key in raw));
+      assert.equal(readFileSync(join(dir, 'tokens/base.json'), 'utf8'), base);
+      assert.deepEqual(readdirSync(join(dir, 'tokens')), ['base.json']);
+      const rules = join(dir, 'rules/index.md');
+      if (mode === '--terminal') {
+        assert.equal(readFileSync(rules, 'utf8'), 'Use {gap}.');
+        assert.match(readFileSync(join(dir, 'styles/tokens.css'), 'utf8'), /--gap: 8px/);
+      } else assert.ok(!existsSync(rules));
+      const model = await loadTokenbook(config);
+      assert.equal(model.count, 1);
+      assert.equal(modelTokens(model)[0].token.modes.default.css, '8px');
+    });
+  }
+
   it('walks through the init wizard and builds a working project', async () => {
     const dir = await fixture({});
     const bin = join(process.cwd(), 'bin/tokenbook.mjs');
@@ -1396,7 +1454,7 @@ require('node:module').syncBuiltinESMExports();
     for (const name of readdirSync(chunks).filter((file) => file.endsWith('.js'))) {
       assert.doesNotMatch(
         readFileSync(join(chunks, name), 'utf8'),
-        /x-tokenbook-edit|tokenbook-api/
+        /x-tokenbook-edit|tokenbook-api|ai-chat|ai-select|AI_API_KEY/
       );
     }
     // Порядок меню: обзор, разделы, правила, для ИИ.
@@ -1451,3 +1509,30 @@ require('node:module').syncBuiltinESMExports();
     assert.match(section, /href="\/tokens\/\?token=color\.success\.300"/);
   });
 });
+
+it(
+  'keeps the tokens section title distinct from the help topic in the ribbon',
+  { timeout: 90_000 },
+  async (t) => {
+    const dir = await fixture({
+      'tokenbook.config.json': {
+        source: ['tokens.json'],
+        locale: 'en',
+        sections: [{ id: 'tokens', title: 'Brand sizes', tokens: ['private'] }],
+      },
+      'tokens.json': { private: { gap: { $type: 'number', $value: 7 } } },
+    });
+    const build = cli('build', '--config', join(dir, 'tokenbook.config.json'), '--no-mcp');
+    assert.equal(build.status, 0, build.stderr || build.stdout);
+    symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'junction');
+    const origin = await startTokenbook(t, dir, 'dev');
+    const published = readFileSync(join(dir, 'tokenbook-static/index.html'), 'utf8');
+    const dev = await (await fetch(origin)).text();
+    for (const html of [published, dev]) {
+      const ribbon = html.match(/<nav[^>]*tb-ribbon[^>]*>(.*?)<\/nav>/s)?.[1] ?? '';
+      assert.match(ribbon, /href="\/tokens\/#tokens"[^>]*>Brand sizes<\/a>/);
+      if (html === dev) assert.match(ribbon, /href="\/help\/#tokens"[^>]*>Help · Tokens<\/a>/);
+      else assert.doesNotMatch(ribbon, /Help ·/);
+    }
+  }
+);

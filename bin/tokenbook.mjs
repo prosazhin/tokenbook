@@ -11,7 +11,7 @@
 //   tokenbook usage [paths…] [--config tokenbook.config.json] [--json]
 //   tokenbook context [--config tokenbook.config.json] [--out tokenbook-static]
 //   tokenbook --version
-//   tokenbook diff  (--git <ref> | --from <dir|config> [--to <dir|config>]) [--name v] [--json] [--out file | --record]
+//   tokenbook diff  (--git <ref> | --from <dir|config> [--to <dir|config>]) [--name v] [--impact] [--json] [--out file | --record]
 
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -19,18 +19,18 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
-  watch,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -53,6 +53,11 @@ const HELP = `tokenbook — сайт-документация из дизайн-
                      укажите формат и путь, например tokenbook import css ./styles --out tokens
                      tokens-studio, css и yaml принимают файл или папку, figma-variables — один файл
   tokenbook diff     сравнить токены с версией из Git (--git HEAD) или другим проектом (--from)
+  tokenbook roles    проверить ссылки токенов по правилам roles
+  tokenbook migrate  --from <id> --to <имя> или --remove, --code <файл.css>, --apply <версия>, --undo <запись>
+  tokenbook migrate  --from <id> --source <файл токенов> --value <значение> [--apply <версия>]
+  tokenbook figma-diff <файл.json> [--git HEAD] [--ancestor <файл>] [--select <id> --out <копия.json>]
+  tokenbook snapshots <локальный URL журнала> --out <новая папка>
   tokenbook build    собрать статический сайт
                      с --check проверить токены, контраст и сборку во временной папке
   tokenbook start    запустить собранный сайт и MCP на Node.js. Сначала выполните tokenbook build
@@ -73,6 +78,9 @@ const HELP = `tokenbook — сайт-документация из дизайн-
       --from <путь>       diff: старая версия — конфиг или папка с конфигом того же имени
       --to <путь>         diff: новая версия, по умолчанию --config
       --name <имя>        diff: название версии для журнала на сайте, например 1.4.0
+      --impact           build --git <ref>: опубликовать сравнение без путей к файлам
+                          diff: показать цепочки ссылок, места в коде и результаты аудита
+      --fail-on-new-warnings  diff --impact: вернуть код 1 при новых предупреждениях аудита
       --record           diff: добавить изменения в журнал проекта
       --terminal          init: вопросы в терминале вместо настройки на сайте
       --github            init: добавить .github/workflows/tokenbook.yml и basePath для GitHub Pages
@@ -121,7 +129,17 @@ try {
       from: { type: 'string' },
       to: { type: 'string' },
       name: { type: 'string' },
+      impact: { type: 'boolean' },
+      'fail-on-new-warnings': { type: 'boolean' },
       record: { type: 'boolean' },
+      apply: { type: 'string' },
+      source: { type: 'string' },
+      value: { type: 'string' },
+      undo: { type: 'string' },
+      remove: { type: 'boolean' },
+      code: { type: 'string', multiple: true },
+      select: { type: 'string', multiple: true },
+      ancestor: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -154,6 +172,10 @@ const COMMANDS = [
   'usage',
   'context',
   'diff',
+  'roles',
+  'migrate',
+  'figma-diff',
+  'snapshots',
 ];
 
 /** Расстояние Левенштейна: сколько букв отличает опечатку от команды. */
@@ -186,6 +208,16 @@ if (args.check && command !== 'build') fail('Use --check with `tokenbook build`'
 
 if (command === 'build' && args.strict && !args.check)
   fail('Use --strict with `tokenbook build --check`');
+if ((args.source !== undefined || args.value !== undefined) && command !== 'migrate')
+  fail('Use --source and --value with migrate.');
+if (args['fail-on-new-warnings'] && !args.impact)
+  fail('Use --fail-on-new-warnings with diff --impact');
+if (args.impact && command !== 'diff' && command !== 'build')
+  fail('--impact requires diff or build');
+if (command === 'build' && args.impact && !args.git) fail('Use build --impact with --git <ref>');
+if (command === 'build' && args['fail-on-new-warnings'])
+  fail('--fail-on-new-warnings requires diff');
+if (args.impact && args.record) fail('Use --out instead of --record with --impact');
 if (command === 'build' && positionals.length > 1)
   fail(`Unexpected build argument: ${positionals[1]}`);
 if (
@@ -194,6 +226,19 @@ if (
 )
   fail('Use a port between 1 and 65535');
 
+if (command === 'snapshots') {
+  if (!positionals[1] || !args.out)
+    fail('Use snapshots <local changelog URL> --out <new directory>');
+  const { snapshots } = await import('./snapshots.mjs');
+  console.log(
+    JSON.stringify(
+      await snapshots(positionals[1], args.out).catch((error) => fail(error.message)),
+      null,
+      2
+    )
+  );
+  await finish(0);
+}
 const cwd = process.cwd();
 const configPath = resolve(cwd, args.config);
 const configDir = dirname(configPath);
@@ -257,6 +302,49 @@ async function loadCore() {
 }
 
 // ─── Проверка ────────────────────────────────────────────────────────────────
+
+if (command === 'roles' || command === 'migrate') {
+  const { checkRoles, migrate } = await import('../dist/core/migrate.js');
+  const result = await (
+    command === 'roles' ? checkRoles(configPath) : migrate(configPath, args)
+  ).catch((error) => fail(error.message));
+  console.log(JSON.stringify(result, null, 2));
+  await finish(
+    command === 'roles'
+      ? Number(result.some((row) => row.result === 'violation' && !row.exception))
+      : Number(!!result.blocked)
+  );
+}
+
+if (command === 'figma-diff') {
+  if (!positionals[1] || !!args.out !== !!args.select?.length)
+    fail(
+      'Use figma-diff <export.json>. To write a new copy, specify --select <variable id> and --out <new file>.'
+    );
+  const { compareVariables } = await import('../dist/core/figma-variables.js');
+  const { gitSnapshot } = await import('../dist/core/git-snapshot.js');
+  const core = await loadCore();
+  let snapshot, error;
+  try {
+    if (args.git) snapshot = await gitSnapshot(configPath, args.git);
+    const source = await core.loadConfig(snapshot?.file ?? configPath);
+    const { copy, ...report } = compareVariables(
+      JSON.parse(readFileSync(positionals[1], 'utf8')),
+      await core.buildModel(source, { preview: true, skipChangelog: true }),
+      source.figmaIds,
+      args.select,
+      args.ancestor ? JSON.parse(readFileSync(args.ancestor, 'utf8')) : undefined
+    );
+    if (args.out) writeFileSync(args.out, JSON.stringify(copy, null, 2) + '\n', { flag: 'wx' });
+    console.log(JSON.stringify({ base: snapshot?.sha ?? 'working tree', ...report }, null, 2));
+  } catch (e) {
+    error = e;
+  } finally {
+    if (snapshot) rmSync(snapshot.dir, { recursive: true, force: true });
+  }
+  if (error) fail(error.message);
+  await finish(0);
+}
 
 if (command === 'check' || args.check) {
   const core = await loadCore();
@@ -421,7 +509,10 @@ const TYPES = {
 async function serve({ host, port, staticDir, mcp }) {
   const core = await loadCore();
   const { createServer } = await import('node:http');
-  const getModel = () => core.loadTokenbook(configPath);
+  const getModel = async () =>
+    staticDir
+      ? core.loadTokenbook(configPath)
+      : core.buildModel(await core.loadConfig(configPath), { includeReferences: true });
   const mcpPath = `${staticDir ? basePath : ''}/mcp`;
   const cors = {
     'access-control-allow-origin': '*',
@@ -460,7 +551,19 @@ async function serve({ host, port, staticDir, mcp }) {
       });
     }
     try {
-      const result = await core.handleMcpHttp(getModel, body);
+      const model = await getModel();
+      if (model.mcp === 'off' && args.mcp !== true) return response.writeHead(404, cors).end();
+      const result = await core.handleMcpHttp(
+        async () => model,
+        body,
+        staticDir
+          ? undefined
+          : {
+              config: configPath,
+              host: request.headers.host,
+              origin: request.headers.origin,
+            }
+      );
       response.writeHead(result.status, { ...cors, 'content-type': 'application/json' });
       response.end(result.body === undefined ? undefined : JSON.stringify(result.body));
     } catch (error) {
@@ -617,6 +720,14 @@ if (command === 'init') {
     answers = result;
   }
 
+  // Темы, пары контраста и обзор стартового набора зависят от его палитры.
+  if (
+    answers.tokens === 'starter' &&
+    lstatSync(join(projectDir, 'tokens/base.json'), { throwIfNoEntry: false })
+  ) {
+    answers.tokens = 'none';
+    console.log('[tokenbook] skipped tokens/base.json (already exists)');
+  }
   const files = core.initFiles({
     title: answers.title,
     locale: answers.locale,
@@ -630,7 +741,23 @@ if (command === 'init') {
   });
   console.log('');
   const created = [];
+  if (answers.importSource) {
+    const { format, path } = answers.importSource;
+    const { initImport } = await import('../dist/core/import.js');
+    try {
+      const plan = core.planImport(format, readImportParts(format, resolve(cwd, path)));
+      const result = await initImport(configPath, files['tokenbook.config.json'], plan);
+      console.log(`[tokenbook] created ${shown(configPath)}`);
+      for (const file of result.written) console.log(`[tokenbook] created ${shown(file)}`);
+      for (const warning of [...plan.warnings, result.changelogError]) {
+        if (warning) console.log(`  ⚠ ${warning.replace(/^\[tokenbook\] /, '')}`);
+      }
+    } catch (error) {
+      fail(error.message.replace(/^\[tokenbook\] /, ''));
+    }
+  }
   for (const [file, content] of Object.entries(files)) {
+    if (answers.importSource && file === 'tokenbook.config.json') continue;
     const target = file === 'tokenbook.config.json' ? configName : file;
     const path = join(projectDir, target);
     mkdirSync(dirname(path), { recursive: true });
@@ -646,28 +773,6 @@ if (command === 'init') {
   }
   // Настройка в интерфейсе: метка «не закончена» ведёт сайт на страницу первого запуска.
   if (inBrowser) await core.startOnboarding(projectDir, created, files);
-
-  // Свои токены: файл или папка из Tokens Studio / Figma становятся файлами в `tokens/`.
-  if (answers.importSource) {
-    const input = resolve(cwd, answers.importSource.path);
-    const format = answers.importSource.format;
-    const result = await core.runImport(configPath, {
-      format,
-      from: 'files',
-      files: readImportParts(format, input).map(({ name, text, json }) => ({
-        name: `${name}.${format === 'css' ? 'css' : format === 'yaml' ? 'yaml' : 'json'}`,
-        text: text ?? JSON.stringify(json),
-      })),
-      write: true,
-      connect: true,
-    });
-    for (const file of result.written ?? []) {
-      console.log(`[tokenbook] created ${shown(resolve(projectDir, file))}`);
-    }
-    for (const warning of [...result.warnings, result.connectError, result.changelogError]) {
-      if (warning) console.log(`  ⚠ ${warning.replace(/^\[tokenbook\] /, '')}`);
-    }
-  }
 
   // Файлы стилей собираем сразу: у человека есть результат, который можно подключить в код.
   if (answers.generate.length > 0) {
@@ -778,43 +883,26 @@ const configAt = (path) => {
   return file;
 };
 
-/** Снимок репозитория на `ref` во временной папке — рабочее дерево и .git не меняются. */
-function gitSnapshot(ref) {
-  const git = (gitArgs, options = {}) =>
-    spawnSync('git', gitArgs, { cwd: configDir, maxBuffer: 1 << 30, ...options });
-  const top = git(['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
-  if (top.status !== 0)
-    fail(`Not a git repository: ${configDir}. Use --from <path> instead of --git`);
-  const root = top.stdout.trim();
-  const archive = git(['archive', '--format=tar', ref, '--'], { cwd: root });
-  if (archive.status !== 0) fail(`git archive ${ref} failed: ${String(archive.stderr).trim()}`);
-  const dir = mkdtempSync(join(tmpdir(), 'tokenbook-diff-'));
-  const tar = spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout });
-  if (tar.status !== 0) fail(`Cannot unpack ${ref}: ${String(tar.stderr).trim()}`);
-  // git отдаёт корень без симлинков (/private/var на macOS) — сравниваем реальные пути.
-  const inRepo = relative(root, realpathSync(configPath));
-  const file = join(dir, inRepo);
-  if (outside(inRepo) || !existsSync(file)) {
-    rmSync(dir, { recursive: true, force: true });
-    fail(`${inRepo} does not exist at ${ref}. Check the ref or the --config path`);
-  }
-  return { dir, file };
-}
-
 if (command === 'diff') {
   if (!args.git && !args.from) fail('diff needs --git <ref> or --from <path>');
   if (args.record && args.out) fail('Use either --record or --out');
   const core = await loadCore();
-  const snapshot = args.git ? gitSnapshot(args.git) : null;
+  const { gitSnapshot } = await import('../dist/core/git-snapshot.js');
+  const snapshot = args.git
+    ? await gitSnapshot(configPath, args.git).catch((error) => fail(error.message))
+    : null;
   let error;
+  let exitCode = 0;
   try {
     const fromFile = snapshot ? snapshot.file : configAt(args.from);
     const toFile = args.to ? configAt(args.to) : configPath;
+    const configs = await Promise.all([fromFile, toFile].map((file) => core.loadConfig(file)));
     const [from, to] = await Promise.all(
-      [fromFile, toFile].map(async (file) =>
-        core.buildModel(await core.loadConfig(file), {
+      configs.map((project) =>
+        core.buildModel(project, {
           preview: args.record === true,
           skipChangelog: true,
+          includeReferences: args.impact,
         })
       )
     );
@@ -824,17 +912,56 @@ if (command === 'diff') {
       name: args.name,
       date: new Date().toISOString().slice(0, 10),
     });
-    const text = args.json ? `${JSON.stringify(diff, null, 2)}\n` : core.formatDiffMarkdown(diff);
+    let report = diff;
+    let format = core.formatDiffMarkdown;
+    if (args.impact) {
+      const impact = await import('../dist/core/impact.js');
+      report = await impact.buildImpact(from, to, diff, configs[1], configs[0]);
+      if (snapshot) {
+        const cwd = dirname(toFile);
+        const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd, encoding: 'utf8' });
+        const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=normal'], {
+          cwd,
+          encoding: 'utf8',
+        });
+        report.git = {
+          base: snapshot.sha,
+          head: head.status === 0 ? head.stdout.trim() : null,
+          dirty: status.status === 0 ? !!status.stdout : null,
+        };
+      }
+      format = impact.formatImpactMarkdown;
+      if (args['fail-on-new-warnings'] && report.summary.newWarnings) exitCode = 1;
+    }
+    const text = args.json ? JSON.stringify(report, null, 2) + '\n' : format(report);
     if (args.record) {
       const file = await core.writeChangelog(dirname(toFile), diff);
       if (file) console.error(`[tokenbook] Changelog entry saved to ${shown(file)}`);
     }
     if (args.out) {
       const file = resolve(cwd, args.out);
+      const info = lstatSync(file, { throwIfNoEntry: false });
+      if (info && (!info.isFile() || info.nlink > 1))
+        throw new Error('Choose a regular report file without links: ' + file);
+      const { projectTokenFiles } = await import('../dist/core/project-files.js');
+      const output = await projectTokenFiles([{ file, before: null, after: text }]);
+      await output.assertOutputs(configs[1], toFile);
+      if (!snapshot) await output.assertOutputs(configs[0], fromFile);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, text);
+      if (!info) writeFileSync(file, text, { flag: 'wx' });
+      else {
+        const temp = mkdtempSync(join(dirname(file), '.tokenbook-report-'));
+        try {
+          writeFileSync(join(temp, 'report'), text, { mode: info.mode });
+          renameSync(join(temp, 'report'), file);
+        } finally {
+          rmSync(temp, { recursive: true, force: true });
+        }
+      }
       console.log(
-        `[tokenbook] ${diff.added.length} added, ${diff.removed.length} removed, ${diff.changed.length} changed → ${args.out}`
+        args.impact
+          ? `[tokenbook] ${report.summary.tokens} affected tokens → ${args.out}`
+          : `[tokenbook] ${diff.added.length} added, ${diff.removed.length} removed, ${diff.changed.length} changed → ${args.out}`
       );
     } else {
       process.stdout.write(text);
@@ -845,7 +972,7 @@ if (command === 'diff') {
   // Снимок убираем до выхода: process.exit внутри try не дал бы выполниться finally.
   if (snapshot) rmSync(snapshot.dir, { recursive: true, force: true });
   if (error) fail(error.message.replace(/^\[tokenbook\] /, ''));
-  await finish(0);
+  await finish(exitCode);
 }
 
 // ─── Контекст для ИИ ─────────────────────────────────────────────────────────
@@ -864,7 +991,7 @@ if (command === 'context') {
 
 // ─── Временное приложение ────────────────────────────────────────────────────
 
-function writeApp(workDir, { isBuild, contextFiles }) {
+function writeApp(workDir, { isBuild, contextFiles, impact, cardFiles = false }) {
   // В dev всегда включена правка (и «Настройки», «Помощь»); сборка — только сайт.
   const edit = !isBuild;
   const appDir = join(workDir, 'app');
@@ -901,7 +1028,9 @@ export const GET = tokenbook.contextRoute('${file}');
   // Относительные пути к CSS — от конфига; пакеты (@fontsource/...) — как есть.
   const cssImports = (config.css ?? [])
     .map((item) => (item.startsWith('.') || isAbsolute(item) ? resolve(configDir, item) : item))
-    .map((item) => (isAbsolute(item) ? toImport(appDir, item) : item))
+    .map((item) =>
+      isAbsolute(item) ? toImport(appDir, existsSync(item) ? realpathSync(item) : item) : item
+    )
     .map((item) => `import ${JSON.stringify(item)};`)
     .join('\n');
 
@@ -927,22 +1056,24 @@ export const tokenbook = createTokenbook({
   contextUrl: ${JSON.stringify(basePath)},${
     searchFile ? `\n  searchUrl: ${JSON.stringify(`${basePath}/tokenbook-search`)},` : ''
   }
-  ${isBuild ? `cardUrl: ${JSON.stringify(`${basePath}/tokenbook-cards`)},` : ''}
+  ${cardFiles ? `cardUrl: ${JSON.stringify(`${basePath}/tokenbook-cards`)},` : ''}
   basePath: ${JSON.stringify(basePath)},
   trailingSlash: true,
   edit: ${edit},
+  ${impact ? `impact: ${JSON.stringify(impact)},` : ''}
 });
 `,
-    'app/reload.mjs': `export const RELOAD = ${Date.now()};\n`,
     'app/layout.jsx': `${cssImports}
-import { RELOAD } from './reload.mjs';
 import { tokenbook } from './tokenbook.mjs';
 
-export const generateMetadata = () => tokenbook.generateMetadata({ params: Promise.resolve({}) });
+// Заголовок задаёт страница. У 404 он зависит от языка в адресе.
+export async function generateMetadata() {
+  const { description } = await tokenbook.generateMetadata({ params: Promise.resolve({}) });
+  return { description };
+}
 
 export default function RootLayout({ children }) {
-  // Keep the layout mounted so a file change does not discard unsaved form input.
-  return <tokenbook.Layout revision={RELOAD}>{children}</tokenbook.Layout>;
+  return <tokenbook.Layout>{children}</tokenbook.Layout>;
 }
 `,
     'app/[[...slug]]/page.jsx': `import { tokenbook } from '../tokenbook.mjs';
@@ -981,7 +1112,7 @@ export default tokenbook.NotFound;
 `,
         }),
     ...contextRoutes,
-    ...(isBuild
+    ...(cardFiles
       ? {
           'app/tokenbook-cards/[locale]/[file]/route.js': `import { tokenbook } from '../../../tokenbook.mjs';
 
@@ -1066,67 +1197,9 @@ function runNext(workDir, nextArgs) {
   });
 }
 
-// Неизменяемая часть глоба: `tokens/**/*.json` → `tokens`.
-const globBase = (pattern) => {
-  const parts = pattern.split('/');
-  const index = parts.findIndex((part) => /[*?[\]{}!]/.test(part));
-  return resolve(configDir, (index === -1 ? parts.slice(0, -1) : parts.slice(0, index)).join('/'));
-};
-
-/**
- * Следит за токенами, правилами и журналом: папки из глобов — рекурсивно (новые подпапки тоже),
- * папка конфига — без вложенных. Папки, которой ещё нет (`rules`), ждём в родительской.
- */
-async function watchTokens() {
-  const { CHANGELOG_DIR } = await loadCore();
-  const patterns = [
-    ...(config.source ?? []),
-    ...Object.values(config.themes ?? {}).flat(),
-    ...(config.rules ?? ['rules/*.md']),
-    ...(config.pages ?? ['pages/*.md']),
-    ...(config.changelog ?? []),
-    `${CHANGELOG_DIR}/*.json`,
-  ];
-  let timer;
-  const bump = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      writeFileSync(join(workRoot, 'app', 'reload.mjs'), `export const RELOAD = ${Date.now()};\n`);
-    }, 100);
-  };
-  const relevant = (name) =>
-    name &&
-    /\.(json|md)$/i.test(name) &&
-    !/(^|[\\/])(node_modules|\.tokenbook)([\\/]|$)/.test(name);
-  const watched = new Set();
-  const watchDir = (dir, recursive) => {
-    const key = `${dir}|${recursive}`;
-    if (watched.has(key)) return;
-    watched.add(key);
-    watch(dir, { recursive }, (_event, name) => {
-      if (relevant(name)) bump();
-    });
-  };
-  watchDir(configDir, false);
-  for (const base of new Set(patterns.map(globBase))) {
-    if (existsSync(base)) {
-      watchDir(base, true);
-      continue;
-    }
-    const parent = dirname(base);
-    if (!existsSync(parent)) continue;
-    watch(parent, (_event, name) => {
-      if (name !== basename(base) || !existsSync(base)) return;
-      watchDir(base, true);
-      bump();
-    });
-  }
-}
-
 if (command === 'dev') {
   const { CONTEXT_FILES } = await loadCore();
   writeApp(workRoot, { isBuild: false, contextFiles: CONTEXT_FILES });
-  await watchTokens();
   // dev пишет в файлы проекта: сервер слушает только этот компьютер, а не всю сеть.
   process.exit(
     await runNext(workRoot, ['dev', '--port', args.port ?? '3000', '--hostname', '127.0.0.1'])
@@ -1134,7 +1207,7 @@ if (command === 'dev') {
 }
 
 if (command === 'build') {
-  const { CHANGELOG_DIR, CONTEXT_FILES } = await loadCore();
+  const { CHANGELOG_DIR, CONTEXT_FILES, loadTokenbook } = await loadCore();
   // rmSync ниже стирает папку целиком — нельзя, чтобы это был проект или его родитель.
   // Проверяем до сборки, чтобы не ждать Next впустую.
   const inside = (parent, child) => !outside(relative(parent, child));
@@ -1212,7 +1285,19 @@ if (command === 'build') {
   mkdirSync(workRoot, { recursive: true });
   const workDir = mkdtempSync(join(workRoot, 'run-'));
   process.once('exit', () => rmSync(workDir, { recursive: true, force: true }));
-  writeApp(workDir, { isBuild: true, contextFiles: CONTEXT_FILES });
+  let impact;
+  if (args.impact) {
+    const { impactView } = await import('../dist/core/impact-view.js');
+    impact = await impactView(configPath, args.git, false).catch((error) => fail(error.message));
+  }
+  // Next не экспортирует динамический маршрут, если у него нет ни одного файла.
+  const model = await loadTokenbook(configPath).catch((error) => fail(error.message));
+  writeApp(workDir, {
+    isBuild: true,
+    contextFiles: CONTEXT_FILES,
+    impact,
+    cardFiles: model.sections.length > 0,
+  });
   const code = await runNext(workDir, ['build']);
   if (code !== 0) process.exit(code);
   if (args.check) {

@@ -35,8 +35,11 @@ const rec2020ToLinear = (v: number) => {
   const beta = 0.018053968510807;
   return v < beta * 4.5 ? v / 4.5 : ((v + alpha - 1) / alpha) ** (1 / 0.45);
 };
-const toChannels = (linear: number[]) =>
-  linear.map((v) => Math.min(1, Math.max(0, linearToSrgb(v))) * 255) as [number, number, number];
+const toChannels = (linear: number[], clip: boolean) =>
+  linear.map((v) => {
+    const channel = linearToSrgb(v);
+    return (clip ? Math.min(1, Math.max(0, channel)) : channel) * 255;
+  }) as [number, number, number];
 const oklabToLinear = (l: number, a: number, b: number) => {
   const [x, y, z] = [
     l + 0.3963377774 * a + 0.2158037573 * b,
@@ -69,7 +72,7 @@ export const angleInDegrees = (part: string) => {
 };
 
 /** `color(display-p3 …)`, `color(rec2020 …)`, `oklab()`, `oklch()`, `hsl()` → sRGB 0–255; иначе `null`. */
-function parseWideColor(value: string): Rgba | null {
+function parseWideColor(value: string, clip = true): Rgba | null {
   const match = value.match(/^([a-z]+)\(\s*([^)]*?)\s*\)$/);
   if (!match) return null;
   const [, fn, body] = match;
@@ -96,7 +99,7 @@ function parseWideColor(value: string): Rgba | null {
             : space === 'rec2020'
               ? multiply(XYZ_TO_SRGB, multiply(REC2020_TO_XYZ, c.map(rec2020ToLinear)))
               : null;
-    return linear ? [...toChannels(linear), alpha] : null;
+    return linear ? [...toChannels(linear, clip), alpha] : null;
   }
   if (parts.length !== 3) return null;
   if (fn === 'oklab' || fn === 'oklch') {
@@ -108,7 +111,7 @@ function parseWideColor(value: string): Rgba | null {
         ? [second, third]
         : [second * Math.cos((third * Math.PI) / 180), second * Math.sin((third * Math.PI) / 180)];
     if (![l, a, b].every(Number.isFinite)) return null;
-    return [...toChannels(oklabToLinear(l, a, b)), alpha];
+    return [...toChannels(oklabToLinear(l, a, b), clip), alpha];
   }
   if (fn === 'hsl' || fn === 'hsla') {
     const h = (((angleInDegrees(parts[0]) % 360) + 360) % 360) / 360;
@@ -131,6 +134,10 @@ function parseWideColor(value: string): Rgba | null {
   }
   return null;
 }
+
+/** Для точного поиска сохраняем и дробные каналы, и выход за границы sRGB. */
+export const parseUnclippedColor = (css: string): Rgba | null =>
+  parseSrgb(css) ?? parseWideColor(css.trim().toLowerCase(), false);
 
 /**
  * `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r g b / a)`, `rgb(r, g, b)` → каналы 0–255 и альфа.

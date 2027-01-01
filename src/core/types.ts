@@ -157,6 +157,10 @@ export interface ContextConfig {
 }
 
 export interface TokenbookConfig {
+  /** Только для dev. Каждый URL ведёт на явно выбранный локальный пример или маршрут. */
+  playground?: { button?: boolean; pages?: { title: string; url: string }[] };
+  roles?: { token: string; allowed: string[]; exception?: { owner: string; reason: string } }[];
+  figmaIds?: Record<string, string>;
   title?: string;
   description?: string;
   /** Язык интерфейса по умолчанию и служебного текста контекста для ИИ. */
@@ -173,7 +177,7 @@ export interface TokenbookConfig {
   translations?: Record<string, string>;
   /** Глобы базовых файлов токенов (как в mixin-dictionary / tailwind-dictionary). */
   source: string[];
-  /** Режимы: имя темы → файлы, которые накладываются поверх базовых. */
+  /** Режимы: имя темы → файлы поверх базы. Пустой список у первой темы оставляет базу без изменений. */
   themes?: Record<string, string[]>;
   /** Фон, на котором показываются цвета темы: ссылка на токен (`color.basic.0`) или CSS-цвет. */
   themeSurface?: Record<string, string>;
@@ -236,6 +240,8 @@ export interface TokenbookConfig {
   pages?: string[];
   /** Папки и файлы кода, по которым аудит ищет использование токенов (относительно конфига): `["src"]`. Без ключа проверки «Использование в коде» нет. */
   usage?: string[];
+  /** Дополнительные префиксы CSS-переменных приложения, например theme- для --theme-color-primary-300. */
+  usagePrefixes?: string[];
   /** Дополнительные JSON-файлы журнала из `tokenbook diff --json`, помимо tokenbook-changes/*.json. */
   changelog?: string[];
   /** CLI: CSS-файлы (например, шрифты), которые подключаются в собранный сайт. */
@@ -263,6 +269,7 @@ export interface ModeValue {
   css: string;
   /** Цепочка ссылок: `['color.blue.600']`. */
   aliases: string[];
+  references?: string[];
   /** Для составных значений (typography): поле → CSS. */
   fields?: Record<string, string>;
 }
@@ -325,6 +332,8 @@ export interface BrandModel {
 }
 
 export interface TokenbookModel {
+  /** Версия файлов, проверенных перед показом локальной страницы. */
+  devRevision?: string;
   designMd?: TokenbookConfig['designMd'];
   /** Пути групп, скрытых настройками разделов. Нужны и для уже удалённых токенов в журнале. */
   hiddenTokenGroups?: string[];
@@ -375,6 +384,7 @@ export interface TokenbookModel {
   pages: PageModel[];
   /** Журнал изменений, новые версии первыми. */
   changelog: ChangelogEntry[];
+  hasImpact?: boolean;
   count: number;
   version: string;
   /** Что публикуется — по `publish` конфига. */

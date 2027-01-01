@@ -1,15 +1,16 @@
 // Поиск по токенам: компактный индекс с сервера и сопоставление запроса. Без зависимостей —
 // используется и в клиентском компоненте.
 
-import { nearestByValue } from './nearest.ts';
+import { parseUnclippedColor } from './contrast.ts';
+import { matchesColor, nearestByValue, toPx } from './nearest.ts';
 import { fieldVar, typographyFields } from './usage.ts';
 import { modelTokens } from './tree.ts';
 import type { TokenbookModel } from './types.ts';
 
-/** Индекс: разделы `[id, title]` и токены `[id, номер раздела, тип, значения и имена в коде через \n]`. */
+/** Токен: id, номер раздела, тип, строки через \n и число значений тем перед именами в коде. */
 export interface SearchIndex {
   sections: [string, string][];
-  tokens: [string, number, string, string][];
+  tokens: [string, number, string, string, number?][];
 }
 
 /** Индекс или адрес файла с ним: по адресу индекс читается при первом открытии поиска, а не лежит в каждой странице. */
@@ -38,21 +39,19 @@ export function searchIndex(model: TokenbookModel): SearchIndex {
   const position = new Map(model.sections.map((section, index) => [section.id, index]));
   return {
     sections,
-    tokens: modelTokens(model).map(({ token, section }) => [
-      token.id,
-      position.get(section.id)!,
-      token.type,
-      // Значения тем, затем имена в коде (`bg-primary-300`) — по ним тоже ищется.
-      [
-        ...new Set([
-          ...Object.values(token.modes).map((value) => value.css),
-          ...token.code.map((item) => item.name),
-          ...typographyFields(token).map((field) => fieldVar(token, field)),
-        ]),
-      ]
-        .map((value) => value.replace(/[\r\n]+/g, ' '))
-        .join('\n'),
-    ]),
+    tokens: modelTokens(model).map(({ token, section }) => {
+      const values = new Set(Object.values(token.modes).map((value) => value.css));
+      const modeCount = values.size;
+      for (const item of token.code) values.add(item.name);
+      for (const field of typographyFields(token)) values.add(fieldVar(token, field));
+      return [
+        token.id,
+        position.get(section.id)!,
+        token.type,
+        [...values].map((value) => value.replace(/[\r\n]+/g, ' ')).join('\n'),
+        modeCount,
+      ];
+    }),
   };
 }
 
@@ -66,16 +65,28 @@ const normalize = (value: string) => value.toLowerCase().trim();
 export function searchTokens(index: SearchIndex, query: string, limit = 30): SearchResult[] {
   const q = normalize(query).replace(/^var\(\s*(--[^\s,)]+)\s*(?:,[\s\S]*)?\)$/, '$1');
   if (!q) return [];
-  const terms = q.split(/\s+/);
+  const size = toPx(q);
+  const color = size === null ? parseUnclippedColor(q) : null;
+  const valueType = color ? 'color' : size !== null ? 'dimension' : null;
+  const terms = valueType ? [] : q.split(/\s+/);
   const scored: [number, number, SearchResult][] = [];
 
-  index.tokens.forEach(([id, sectionIndex, type, values], order) => {
+  index.tokens.forEach(([id, sectionIndex, type, values, modeCount], order) => {
+    if (valueType && type !== valueType) return;
     const name = id.toLowerCase();
     const cssVar = cssVarOf(id).toLowerCase();
-    const valueList = values.split('\n');
+    const valueList = values.split('\n', valueType ? modeCount : undefined);
     const lowerValues = valueList.map(normalize);
     let score = name === q ? -1 : 0;
-    let matchedValue = valueList[lowerValues.indexOf(q)];
+    let matchedValue: string | undefined = valueList[lowerValues.indexOf(q)];
+    // Полный цвет или размер сравниваем целиком во всех темах, без поиска подстрок.
+    if (valueType && matchedValue === undefined) {
+      matchedValue = valueList.find((value) =>
+        color ? matchesColor(value, color) : toPx(value) === size
+      );
+      if (matchedValue === undefined) return;
+      score = 1;
+    }
     for (const term of terms) {
       const bare = term.replace(/^--/, '').replace(/-/g, '.');
       if (name === term || name === bare || cssVar === term) score += 0;

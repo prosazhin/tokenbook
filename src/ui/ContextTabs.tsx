@@ -28,6 +28,7 @@ const ContextTabs = ({ files, labels }: ContextTabsProps) => {
         />
       )}
       <FileBlock
+        key={`${selected}:${file.name}`}
         content={file.content}
         url={file.url}
         labels={labels}

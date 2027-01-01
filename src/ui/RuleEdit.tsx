@@ -1,14 +1,23 @@
 'use client';
 
+import { DraftAssistant } from './Assistant.tsx';
 import { PencilIcon, PlusIcon } from '@heroicons/react/16/solid';
 import { Button, Dialog, Search, Textarea, Tooltip } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
-import { usePathname, useRouter } from 'next/navigation';
-import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import type { RuleData } from '../core/edit.ts';
 import { getEditMessages } from '../i18n-edit.ts';
 import { editRequest, EditRequestError } from './edit-request.ts';
-import { useEdit } from './EditContext.tsx';
+import { RuleDialogVisible, useEdit } from './EditContext.tsx';
 import { Label } from './form-parts.tsx';
 
 interface RuleRequest {
@@ -29,54 +38,101 @@ const RuleEditorContext = createContext<((request: RuleRequest) => void) | null>
 export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
   const edit = useEdit();
   const router = useRouter();
-  const pathname = usePathname();
   const [ruleKey, setRuleKey] = useState('');
   const [choices, setChoices] = useState<RuleRequest['choices']>();
   const [open, setOpen] = useState(false);
-  // Окно создаётся при первом открытии. Закрываясь, оно не сбрасывает ни текст, ни ключ: пока идёт анимация, всё остаётся на месте.
+  // Карточку возвращаем только после окончания анимации закрытия редактора.
   const [created, setCreated] = useState(false);
   const [text, setText] = useState('');
   const [original, setOriginal] = useState<RuleData>();
-  const [busy, setBusy] = useState<'save' | null>(null);
-  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const [busy, setBusy] = useState<'save' | 'load' | null>(null);
+  const requestId = useRef(0);
+  const [message, setMessage] = useState<{ text: string; read?: boolean } | null>(null);
+  const [conflicts, setConflicts] = useState(0);
   // Dialog pbcomponents выбирает начальные стили по window.innerWidth: до гидрации окна нет.
   const mounted = useSyncExternalStore(
     () => () => {},
     () => true,
     () => false
   );
+  const [disk, setDisk] = useState<RuleData>();
+  const endpoint = edit?.endpoint;
+  useEffect(() => {
+    if (!endpoint || !open || !original) return;
+    let active = true;
+    editRequest<RuleData>(endpoint, undefined, { rule: ruleKey }).then(
+      (next) => {
+        if (!active) return;
+        setMessage((current) => (current?.read ? null : current));
+        setDisk(
+          next.exists === original.exists &&
+            next.file === original.file &&
+            next.content === original.content
+            ? undefined
+            : next
+        );
+      },
+      (error: Error) => {
+        if (active)
+          setMessage((current) =>
+            current && !current.read ? current : { text: error.message, read: true }
+          );
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [endpoint, edit?.revision, open, original, ruleKey, conflicts]);
+  if (disk && original && text === original.content.trim() && !busy) {
+    setOriginal(disk);
+    setText(disk.content.trim());
+    setDisk(undefined);
+  }
   if (!edit) return children;
   const t = getEditMessages(edit).edit;
 
   // Окно открывается, когда текст уже загружен: иначе ответ затёр бы то, что успели набрать.
-  const start = async (key = ruleKey, next = choices) => {
+  const close = () => {
+    if (busy === 'save') return;
+    requestId.current++;
+    setBusy(null);
+    setOpen(false);
+  };
+  const start = async (key: string, next?: RuleRequest['choices']) => {
+    if (busy === 'save' || (open && busy)) return;
+    if (open && original && text !== original.content.trim() && !window.confirm(t.ruleDiscard))
+      return;
+    const id = ++requestId.current;
+    setBusy('load');
     setMessage(null);
     try {
       const data = await editRequest<RuleData>(edit.endpoint, undefined, { rule: key });
+      if (id !== requestId.current) return;
+      setDisk(undefined);
+      setConflicts(0);
       setRuleKey(key);
       setChoices(next);
       setText(data.content.trim());
       setOriginal(data);
     } catch (error) {
-      setMessage({ text: (error as Error).message, error: true });
+      if (id !== requestId.current) return;
+      setMessage({ text: (error as Error).message });
       // Открытое окно остаётся на прежнем правиле: иначе «Сохранить» записало бы его текст в файл нового.
       if (open) return;
       setOriginal(undefined);
-    }
-    // Карточка токена, из которой открыли правило, закрывается: два окна друг на друге не нужны.
-    const params = new URLSearchParams(window.location.search);
-    if (params.has('token')) {
-      params.delete('token');
-      router.replace(`${pathname}${params.size ? `?${params}` : ''}${window.location.hash}`, {
-        scroll: false,
-      });
+      setRuleKey(key);
+      setChoices(next);
+      setDisk(undefined);
+      setText('');
+    } finally {
+      if (id === requestId.current) setBusy(null);
     }
     setCreated(true);
     setOpen(true);
   };
 
   const save = async () => {
-    if (!original) return;
+    if (!original || busy || disk || edit.stale) return;
     setBusy('save');
     try {
       await editRequest(edit.endpoint, {
@@ -89,13 +145,13 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
       setMessage(null);
       router.refresh();
     } catch (error) {
-      setMessage({
-        text:
-          error instanceof EditRequestError && error.status === 409
-            ? t.ruleConflict
-            : (error as Error).message,
-        error: true,
-      });
+      if (error instanceof EditRequestError && error.status === 409) {
+        // Запрашиваем версию для сравнения, не дожидаясь обновления всей страницы.
+        setMessage(null);
+        setConflicts((count) => count + 1);
+      } else {
+        setMessage({ text: (error as Error).message });
+      }
     } finally {
       setBusy(null);
     }
@@ -105,7 +161,10 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
     <Dialog
       id='tb-rule'
       open={open}
-      onOpenChange={setOpen}
+      onClose={() => setCreated(false)}
+      onOpenChange={(value) => {
+        if (!value) close();
+      }}
       aria-label={`${t.ruleEditTitle}: ${ruleKey}`}
     >
       <Dialog.Header className='tb-root'>
@@ -131,7 +190,7 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
                 value: ruleKey,
               }}
               onChange={(option) => {
-                if (option?.value && option.value !== ruleKey) void start(option.value);
+                if (option?.value && option.value !== ruleKey) void start(option.value, choices);
               }}
             />
           </Label>
@@ -142,22 +201,68 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
             <Textarea
               value={text}
               onChange={setText}
-              readOnly={busy !== null}
+              readOnly={busy !== null || !original}
               spellCheck={false}
               rows={Math.min(20, Math.max(10, text.split('\n').length + 1))}
               style={{ fontFamily: 'var(--tb-font-mono)' }}
               autoFocus
             />
           </Label>
+          {open && original && !busy && (
+            <DraftAssistant
+              key={ruleKey}
+              task='rule'
+              target={ruleKey}
+              draft={text}
+              insert={setText}
+            />
+          )}
+          {edit.stale && <p role='status'>{t.stale}</p>}
+          {disk && !busy && (
+            <details className='tb:text-t14'>
+              <summary className='tb:cursor-pointer'>
+                {t.external} {t.compareDisk}
+              </summary>
+              <p>{t.ruleChoose}</p>
+              <pre className='tb:my-8 tb:whitespace-pre-wrap tb:break-all'>
+                {disk.content || '—'}
+              </pre>
+              <div className='tb:flex tb:flex-wrap tb:gap-8'>
+                <Button
+                  size='s'
+                  theme='border'
+                  onClick={() => {
+                    setOriginal(disk);
+                    setDisk(undefined);
+                    setConflicts(0);
+                    setMessage(null);
+                  }}
+                >
+                  {t.keepDraft}
+                </Button>
+                <Button
+                  size='s'
+                  theme='border'
+                  onClick={() => {
+                    setOriginal(disk);
+                    setText(disk.content.trim());
+                    setDisk(undefined);
+                    setConflicts(0);
+                    setMessage(null);
+                  }}
+                >
+                  {t.useDisk}
+                </Button>
+              </div>
+            </details>
+          )}
           {message && (
             <span
-              role={message.error ? 'alert' : 'status'}
-              className={clsx(
-                'tb:text-t14',
-                message.error ? 'tb:text-danger-300' : 'tb:text-text-primary'
-              )}
+              role='alert'
+              className='tb:text-t14 tb:text-danger-300'
             >
               {message.text}
+              {conflicts > 0 && !disk && message.read && ` ${t.ruleConflict}`}
             </span>
           )}
         </div>
@@ -168,7 +273,7 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
             size='m'
             color='primary'
             loading={busy === 'save'}
-            disabled={!original}
+            disabled={!!busy || !original || !!disk || edit.stale}
             onClick={() => void save()}
             className='tb:w-auto!'
           >
@@ -178,7 +283,8 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
             size='m'
             color='secondary'
             theme='border'
-            onClick={() => setOpen(false)}
+            disabled={busy === 'save'}
+            onClick={close}
             className='tb:w-auto!'
           >
             {t.cancel}
@@ -190,7 +296,7 @@ export const RuleEditorProvider = ({ children }: { children: ReactNode }) => {
 
   return (
     <RuleEditorContext value={(request) => void start(request.key, request.choices)}>
-      {children}
+      <RuleDialogVisible value={created}>{children}</RuleDialogVisible>
       {dialog}
     </RuleEditorContext>
   );

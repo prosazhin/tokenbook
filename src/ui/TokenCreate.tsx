@@ -1,18 +1,16 @@
 'use client';
 
 import { Button, Dialog, Input, Select, Textarea } from '@prosazhin/pbcomponents';
-import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import type { tokenCreateOptions } from '../core/edit.ts';
 import { getEditMessages } from '../i18n-edit.ts';
 import { modeTitle } from '../i18n.ts';
 import { useEdit } from './EditContext.tsx';
-import { editRequest } from './edit-request.ts';
+import { editRequest, EditRequestError } from './edit-request.ts';
 import { Label } from './form-parts.tsx';
 
 const TokenCreate = ({ open, onClose }: { open: boolean; onClose: (id?: string) => void }) => {
   const edit = useEdit();
-  const router = useRouter();
   const endpoint = edit?.endpoint;
   const [options, setOptions] = useState<Awaited<ReturnType<typeof tokenCreateOptions>> | null>(
     null
@@ -22,7 +20,8 @@ const TokenCreate = ({ open, onClose }: { open: boolean; onClose: (id?: string) 
   const [file, setFile] = useState('');
   const [value, setValue] = useState('');
   const [description, setDescription] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<'saving' | 'saved'>();
+  const busy = Boolean(status);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -48,13 +47,13 @@ const TokenCreate = ({ open, onClose }: { open: boolean; onClose: (id?: string) 
   const t = getEditMessages(edit).edit;
   const files =
     options?.files.map(({ path, mode }) => ({
-      display: mode === null ? path : `${path} · ${modeTitle(mode, edit)}`,
+      display: mode === null ? path : `${path} (${modeTitle(mode, edit)})`,
       value: path,
     })) ?? [];
   const ready = Boolean(id.trim() && type && file && value.trim());
   const save = async () => {
     if (!ready || busy) return;
-    setBusy(true);
+    setStatus('saving');
     setMessage(null);
     try {
       const saved = await editRequest<{ id: string }>(edit.endpoint, {
@@ -65,12 +64,17 @@ const TokenCreate = ({ open, onClose }: { open: boolean; onClose: (id?: string) 
         value,
         description,
       });
+      setStatus('saved');
       onClose(saved.id);
-      router.refresh();
     } catch (error) {
-      setMessage((error as Error).message);
-    } finally {
-      setBusy(false);
+      if (error instanceof EditRequestError && error.code === 'token-exists') {
+        setMessage(t.tokenExists);
+      } else if (error instanceof EditRequestError && error.code === 'unreadable-value') {
+        setMessage(type === 'dimension' ? t.tokenDimension : t.tokenInvalidValue(type));
+      } else {
+        setMessage((error as Error).message);
+      }
+      setStatus(undefined);
     }
   };
 
@@ -79,10 +83,11 @@ const TokenCreate = ({ open, onClose }: { open: boolean; onClose: (id?: string) 
       id='tb-token-create'
       open={open}
       onOpenChange={(next) => {
-        if (!next && !busy) onClose();
+        if (!next && status !== 'saving') onClose();
       }}
       onClose={() => {
         setOptions(null);
+        setStatus(undefined);
         setId('');
         setType('');
         setFile('');
@@ -166,25 +171,29 @@ const TokenCreate = ({ open, onClose }: { open: boolean; onClose: (id?: string) 
       </Dialog.Body>
       <Dialog.Footer className='tb-root'>
         <div className='tb:flex tb:flex-wrap tb:items-center tb:gap-x-12 tb:gap-y-8'>
-          <Button
-            size='m'
-            color='primary'
-            loading={busy}
-            disabled={!ready || busy}
-            onClick={() => void save()}
-            className='tb:w-auto!'
-          >
-            {t.tokenCreate}
-          </Button>
+          {status === 'saved' ? (
+            <p role='status'>{t.tokenCreated}</p>
+          ) : (
+            <Button
+              size='m'
+              color='primary'
+              loading={busy}
+              disabled={!ready || busy}
+              onClick={() => void save()}
+              className='tb:w-auto!'
+            >
+              {t.tokenCreate}
+            </Button>
+          )}
           <Button
             size='m'
             color='secondary'
             theme='border'
-            disabled={busy}
+            disabled={status === 'saving'}
             onClick={() => onClose()}
             className='tb:w-auto!'
           >
-            {t.cancel}
+            {status === 'saved' ? t.close : t.cancel}
           </Button>
         </div>
       </Dialog.Footer>

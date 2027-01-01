@@ -1,18 +1,14 @@
 'use client';
 
-import Link from './Link.tsx';
 import { usePathname } from 'next/navigation';
-import { useEffect, useSyncExternalStore } from 'react';
-import NotFoundHome from './NotFoundHome.tsx';
+import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 
-export interface NotFoundVariant {
+interface NotFoundVariant {
   locale: string;
   /** Обзор этого языка: `/` или `/de`. */
   route: string;
-  title: string;
-  home: string;
   documentTitle: string;
-  items: { key: string; title: string; href: string }[];
+  content: ReactNode;
 }
 
 /** Язык по адресу: самый длинный подходящий обзор, иначе язык по умолчанию (первый). */
@@ -36,35 +32,13 @@ const NotFoundView = ({ variants }: { variants: NotFoundVariant[] }) => {
   );
   const variant = variants[index] ?? variants[0];
   useEffect(() => {
-    if (index > 0) document.documentElement.lang = variant.locale;
-  }, [index, variant]);
+    document.documentElement.lang = variant.locale;
+  }, [variant.locale]);
   return (
-    <div className='tb:flex tb:flex-col tb:gap-y-32'>
-      {/* Заголовок вкладки — здесь, а не в метаданных: он меняется вместе с языком. */}
+    <>
       <title>{variant.documentTitle}</title>
-      <header className='tb:flex tb:flex-col tb:gap-y-12'>
-        <p className='tb:text-tm16 tb:text-primary-400'>404</p>
-        <h1 className='tb:text-h32 tb:text-text-primary tb:tracking-[-0.02em]'>{variant.title}</h1>
-        <div className='tb:pt-8'>
-          <NotFoundHome href={variant.route}>{variant.home}</NotFoundHome>
-        </div>
-      </header>
-
-      {variant.items.length > 0 && (
-        <ul className='tb:flex tb:flex-wrap tb:gap-8'>
-          {variant.items.map((item) => (
-            <li key={item.key}>
-              <Link
-                href={item.href}
-                className='tb:border-secondary-200 tb:hover:border-primary-300 tb:text-t14 tb:text-text-primary tb:block tb:rounded-12 tb:border tb:px-12 tb:py-8 tb:transition-colors tb:duration-150'
-              >
-                {item.title}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+      {variant.content}
+    </>
   );
 };
 

@@ -2,6 +2,7 @@ import type { PageModel, TokenbookModel } from '../core/types.ts';
 import type { Messages } from '../i18n.ts';
 import { renderPage, type LinkOptions } from './markdown.ts';
 import PageHeader from './PageHeader.tsx';
+import MarkdownContent from './MarkdownContent.tsx';
 
 interface MarkdownPageProps {
   page: PageModel;
@@ -15,10 +16,7 @@ interface MarkdownPageProps {
 const MarkdownPage = ({ page, model, route, links }: MarkdownPageProps) => (
   <article className='tb:flex tb:flex-col tb:gap-y-32'>
     <PageHeader title={page.title} />
-    <div
-      className='tb-prose'
-      dangerouslySetInnerHTML={{ __html: renderPage(page.markdown, model, route, links) }}
-    />
+    <MarkdownContent html={renderPage(page.markdown, model, route, links)} />
   </article>
 );
 

@@ -7,10 +7,10 @@ import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path
 import { glob, convertPathToPattern } from 'tinyglobby';
 import { initFiles } from './init.ts';
 import { formatJson } from './json-edit.ts';
-import type { Json } from './json.ts';
+import { isObject, type Json } from './json.ts';
 import { buildModel } from './load.ts';
 import { loadConfig } from './token-sources.ts';
-import { colorFromHex } from './normalize.ts';
+import { colorFromHex, hasDollarValue, isLegacyToken } from './normalize.ts';
 import {
   commitProjectFiles,
   projectTokenFiles,
@@ -122,11 +122,28 @@ export interface DetectedTokens {
   tokens: number;
 }
 
-/** Похоже ли на файл токенов: DTCG (`$value`) или Style Dictionary (`value` вместе с `type`/`comment`). */
-const looksLikeTokens = (text: string) =>
-  /"\$value"\s*:/.test(text) || /"value"\s*:[\s\S]{0,400}"(type|comment)"\s*:/.test(text);
+/** В произвольном JSON одного поля value недостаточно для распознавания Style Dictionary. */
+function countLegacyTokens(group: Json, inheritedType = false): number {
+  const typed = inheritedType || typeof (group.type ?? group.$type) === 'string';
+  let count = 0;
+  for (const [key, child] of Object.entries(group)) {
+    if (key.startsWith('$') || !isObject(child)) continue;
+    if (isLegacyToken(child)) {
+      if (
+        typed ||
+        typeof (child.type ?? child.$type) === 'string' ||
+        typeof child.comment === 'string'
+      ) {
+        count++;
+      }
+    } else {
+      count += countLegacyTokens(child, typed);
+    }
+  }
+  return count;
+}
 
-/** JSON-файлы проекта, похожие на токены, по папкам. Токены считаются грубо — по `$value` и `value`. */
+/** Число файлов и определений токенов по папкам, без раскрытия ссылок. */
 export async function detectTokenFiles(rootDir: string): Promise<DetectedTokens[]> {
   // Стартовый набор, который создал `init`, — не «свои токены»: выбрав его, человек остался бы без токенов.
   const { fingerprints } = await readOnboarding(rootDir, true);
@@ -145,8 +162,10 @@ export async function detectTokenFiles(rootDir: string): Promise<DetectedTokens[
         const { target, before } = await planProjectChange(path, null);
         if (before === text && known === fingerprint(JSON.stringify([target, text]))) continue;
       }
-      if (!looksLikeTokens(text)) continue;
-      const count = (text.match(/"\$?value"\s*:/g) ?? []).length;
+      const tree: unknown = JSON.parse(text);
+      if (!isObject(tree)) continue;
+      const count = hasDollarValue(tree) ? countTokens(tree) : countLegacyTokens(tree);
+      if (!count) continue;
       const folder = dirname(file);
       const entry = byFolder.get(folder) ?? { files: 0, tokens: 0 };
       byFolder.set(folder, { files: entry.files + 1, tokens: entry.tokens + count });

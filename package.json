@@ -1,6 +1,6 @@
 {
   "name": "tokenbook",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Static documentation site generated from DTCG design tokens",
   "license": "MIT",
   "author": "Evgenii Sazhin <prosazhin@gmail.com> (https://prosazhin.dev)",
@@ -46,6 +46,10 @@
       "types": "./dist/next/index.d.ts",
       "default": "./dist/next/index.js"
     },
+    "./preview": {
+      "types": "./dist/preview.d.ts",
+      "default": "./dist/preview.js"
+    },
     "./css": "./dist/tokenbook.css",
     "./package.json": "./package.json"
   },
@@ -77,7 +81,12 @@
     "prepack": "npm run build",
     "version": "node scripts/write-version.mjs && git add src/version.ts",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/**/*.test.ts\"",
-    "test:browser": "node --disable-warning=ExperimentalWarning --test test/browser.spec.ts"
+    "test:browser": "node --disable-warning=ExperimentalWarning --test test/browser.spec.ts",
+    "coverage:prepare": "node scripts/coverage.mjs prepare",
+    "coverage:node": "node scripts/coverage.mjs node",
+    "coverage:browser": "node scripts/coverage.mjs browser",
+    "coverage:report": "node scripts/coverage.mjs report",
+    "coverage:check": "node scripts/check-coverage.mjs"
   },
   "simple-git-hooks": {
     "pre-commit": "npx --no-install lint-staged --concurrent false",
@@ -121,6 +130,7 @@
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.4.0",
     "eslint-config-prettier": "^10.1.8",
+    "istanbul-lib-instrument": "^6.0.3",
     "lint-staged": "^17.6.0",
     "next": "^16.4.6",
     "playwright": "^1.65.1",

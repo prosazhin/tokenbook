@@ -24,6 +24,7 @@ interface ContextRegenProps {
 const ContextRegen = ({ dir, fallbackDir }: ContextRegenProps) => {
   const edit = useEdit();
   const router = useRouter();
+  const [incoming, setIncoming] = useState(dir);
   const [saved, setSaved] = useState(dir);
   const [folder, setFolder] = useState(dir);
   const [busy, setBusy] = useState(false);
@@ -32,6 +33,17 @@ const ContextRegen = ({ dir, fallbackDir }: ContextRegenProps) => {
   if (!edit) return null;
   const t = getEditMessages(edit).edit;
   const dirty = folder.trim() !== saved;
+  const conflict = dirty && saved !== dir;
+  if (incoming !== dir && !conflict) {
+    setIncoming(dir);
+    // После собственной записи refresh подтверждает saved. Сохраняем список обновлённых копий.
+    if (!dirty && saved !== dir) {
+      setFolder(dir);
+      setSaved(dir);
+      setResult(null);
+      setError(null);
+    }
+  }
 
   const run = async () => {
     setBusy(true);
@@ -60,6 +72,25 @@ const ContextRegen = ({ dir, fallbackDir }: ContextRegenProps) => {
         <h2 className='tb:text-tm16 tb:text-text-primary'>{t.regenTitle}</h2>
         <p className='tb:text-t14 tb:text-text-primary'>{t.regenHint}</p>
       </div>
+      {conflict && (
+        <details className='tb:text-t14'>
+          <summary className='tb:cursor-pointer'>
+            {t.external} {t.compareDisk}
+          </summary>
+          <p className='tb:my-8'>{dir || fallbackDir}</p>
+          <Button
+            size='s'
+            theme='border'
+            onClick={() => {
+              setSaved(dir);
+              setFolder(dir);
+              setError(null);
+            }}
+          >
+            {t.useDisk}
+          </Button>
+        </details>
+      )}
       <div className='tb:flex tb:flex-wrap tb:items-end tb:gap-x-12 tb:gap-y-12'>
         <div className='tb:min-w-0 tb:max-w-320 tb:grow tb:basis-240'>
           <Label text={t.regenDir}>
@@ -80,6 +111,7 @@ const ContextRegen = ({ dir, fallbackDir }: ContextRegenProps) => {
         <Button
           size='s'
           color='primary'
+          disabled={conflict || edit.stale}
           leftIcon={ArrowDownTrayIcon}
           loading={busy}
           onClick={() => void run()}

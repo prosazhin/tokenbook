@@ -25,7 +25,15 @@ export function createReadRoutes(
     siteUrl,
     contextUrl,
     edit,
-  }: { route: string; links: LinkOptions; siteUrl: string; contextUrl?: string; edit: boolean }
+    localConfig,
+  }: {
+    localConfig?: string;
+    route: string;
+    links: LinkOptions;
+    siteUrl: string;
+    contextUrl?: string;
+    edit: boolean;
+  }
 ) {
   const cardRevisions = new WeakMap<TokenbookModel, string>();
   const cardRevision = (model: TokenbookModel) => {
@@ -53,8 +61,9 @@ export function createReadRoutes(
       const model = await getModel();
       if (model.mcp !== 'public') return new Response(null, { status: 404 });
       let body: unknown;
-      const reader = request.body?.getReader();
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       try {
+        reader = request.body?.getReader();
         const decoder = new TextDecoder();
         let bytes = 0;
         let raw = '';
@@ -77,10 +86,23 @@ export function createReadRoutes(
       } finally {
         reader?.releaseLock();
       }
-      const result = await handleMcpHttp(async () => model, body);
+      const result = await handleMcpHttp(
+        async () => model,
+        body,
+        localConfig
+          ? {
+              config: localConfig,
+              host: request.headers.get('host'),
+              origin: request.headers.get('origin'),
+            }
+          : undefined
+      );
+      const headers = model.devRevision
+        ? { ...mcpCors, 'x-tokenbook-revision': model.devRevision }
+        : mcpCors;
       return result.body === undefined
-        ? new Response(null, { status: result.status, headers: mcpCors })
-        : Response.json(result.body, { status: result.status, headers: mcpCors });
+        ? new Response(null, { status: result.status, headers })
+        : Response.json(result.body, { status: result.status, headers });
     },
     OPTIONS() {
       return new Response(null, { status: 204, headers: mcpCors });
@@ -183,7 +205,14 @@ export function createReadRoutes(
         return new Response(null, { status: 404 });
       }
       const body = contextFile(model, file, { baseUrl: contextUrl ?? siteUrl, siteUrl });
-      return new Response(body, { headers: { 'content-type': CONTENT_TYPES[file] } });
+      return new Response(body, {
+        headers: {
+          'content-type': CONTENT_TYPES[file],
+          ...(model.devRevision
+            ? { 'x-tokenbook-revision': model.devRevision, 'cache-control': 'no-store' }
+            : {}),
+        },
+      });
     };
   }
 

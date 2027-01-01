@@ -15,6 +15,7 @@ const FileDrop = ({
   limits,
   accept,
   multiple = false,
+  disabled = false,
   path,
   preview,
   dark = false,
@@ -26,6 +27,7 @@ const FileDrop = ({
   limits?: string;
   accept?: string;
   multiple?: boolean;
+  disabled?: boolean;
   /** Что уже выбрано: путь или имена файлов. */
   path?: string;
   preview?: string;
@@ -44,23 +46,26 @@ const FileDrop = ({
       <input
         ref={input}
         type='file'
+        disabled={disabled}
         accept={accept}
         multiple={multiple}
         className='tb:sr-only'
         tabIndex={-1}
         onChange={(event) => {
           const files = [...(event.target.files ?? [])];
-          if (files.length > 0) onFiles(files);
+          if (!disabled && files.length > 0) onFiles(files);
           event.target.value = '';
         }}
       />
       <div className='tb:relative'>
         <div
           role='button'
-          tabIndex={0}
+          tabIndex={disabled ? -1 : 0}
+          aria-disabled={disabled}
           aria-label={`${title}: ${drop}`}
-          onClick={open}
+          onClick={disabled ? undefined : open}
           onKeyDown={(event) => {
+            if (disabled) return;
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
               open();
@@ -68,20 +73,23 @@ const FileDrop = ({
           }}
           onDragOver={(event) => {
             event.preventDefault();
-            setOver(true);
+            if (!disabled) setOver(true);
           }}
           onDragLeave={() => setOver(false)}
           onDrop={(event) => {
             event.preventDefault();
             setOver(false);
+            if (disabled) return;
             const files = [...event.dataTransfer.files];
             if (files.length > 0) onFiles(multiple ? files : files.slice(0, 1));
           }}
           className={clsx(
-            'tb:flex tb:h-160 tb:cursor-pointer tb:flex-col tb:items-center tb:justify-center tb:gap-y-8 tb:rounded-12 tb:border-2 tb:border-dashed tb:p-16 tb:text-center tb:transition-colors tb:duration-150',
-            over
-              ? 'tb:border-primary-300 tb:bg-primary-50'
-              : 'tb:border-secondary-200 tb:hover:border-primary-300 tb:hover:bg-secondary-50'
+            'tb:flex tb:h-160 tb:flex-col tb:items-center tb:justify-center tb:gap-y-8 tb:rounded-12 tb:border-2 tb:border-dashed tb:p-16 tb:text-center tb:transition-colors tb:duration-150',
+            disabled
+              ? 'tb:cursor-not-allowed tb:border-secondary-200 tb:opacity-50'
+              : over
+                ? 'tb:cursor-pointer tb:border-primary-300 tb:bg-primary-50'
+                : 'tb:cursor-pointer tb:border-secondary-200 tb:hover:border-primary-300 tb:hover:bg-secondary-50'
           )}
         >
           {preview ? (

@@ -1,3 +1,7 @@
+import { parseSrgb } from './contrast.ts';
+import { modelTokens } from './tree.ts';
+import type { TokenbookModel } from './types.ts';
+import { isDeepStrictEqual } from 'node:util';
 // ─── Импорт из Figma Variables ───────────────────────────────────────────────
 // Ответ REST API Figma (`GET /v1/files/:key/variables/local`, нужен Enterprise) → токены DTCG.
 // Коллекция — файл, режимы коллекции — темы: в `themes/<режим>.json` полные значения этого режима.
@@ -92,6 +96,30 @@ const byte = (channel: number) =>
     .toString(16)
     .padStart(2, '0');
 
+const variableValue = (raw: unknown, type: string): unknown => {
+  if (type === 'color' && isObject(raw)) {
+    const { r, g, b, a } = raw as Record<string, number>;
+    if (
+      ![r, g, b, a === undefined ? 1 : a].every(
+        (channel) => Number.isFinite(channel) && channel >= 0 && channel <= 1
+      )
+    ) {
+      return undefined;
+    }
+    return {
+      colorSpace: 'srgb',
+      components: [r, g, b].map((channel) => Number(channel.toFixed(4))),
+      ...(typeof a === 'number' && a < 1 ? { alpha: Number(a.toFixed(4)) } : {}),
+      hex: `#${byte(r)}${byte(g)}${byte(b)}`,
+    };
+  }
+  if (type === 'dimension' && typeof raw === 'number' && Number.isFinite(raw))
+    return { value: raw, unit: 'px' };
+  if (type === 'number' && typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (type === 'fontFamily' && typeof raw === 'string' && raw.trim()) return raw;
+  return undefined;
+};
+
 export function fromFigmaVariables(input: Json): {
   /** Коллекция → дерево токенов (значения режима по умолчанию). */
   files: Record<string, Json>;
@@ -179,30 +207,6 @@ export function fromFigmaVariables(input: Json): {
       throw new Error(`Duplicate variable ID ${variable.id}. Check the export and retry.`);
     byId.set(variable.id, { variable, collection, path, type, file });
   }
-  const value = (raw: unknown, type: string): unknown => {
-    if (type === 'color' && isObject(raw)) {
-      const { r, g, b, a } = raw as Record<string, number>;
-      if (
-        ![r, g, b, a === undefined ? 1 : a].every(
-          (channel) => Number.isFinite(channel) && channel >= 0 && channel <= 1
-        )
-      ) {
-        return undefined;
-      }
-      return {
-        colorSpace: 'srgb',
-        components: [r, g, b].map((channel) => Number(channel.toFixed(4))),
-        ...(typeof a === 'number' && a < 1 ? { alpha: Number(a.toFixed(4)) } : {}),
-        hex: `#${byte(r)}${byte(g)}${byte(b)}`,
-      };
-    }
-    if (type === 'dimension' && typeof raw === 'number' && Number.isFinite(raw))
-      return { value: raw, unit: 'px' };
-    if (type === 'number' && typeof raw === 'number' && Number.isFinite(raw)) return raw;
-    if (type === 'fontFamily' && typeof raw === 'string' && raw.trim()) return raw;
-    return undefined;
-  };
-
   const files = new Map<string, Json>();
   const themes = new Map<string, Json>();
   for (const { variable, collection, path, type, file } of byId.values()) {
@@ -230,12 +234,12 @@ export function fromFigmaVariables(input: Json): {
                 )
               : undefined;
           raw = target.variable.valuesByMode[mode?.modeId ?? target.collection.defaultModeId];
-          if (first && value(raw, target.type) !== undefined) {
+          if (first && variableValue(raw, target.type) !== undefined) {
             converted = `{${first.path.join('.')}}`;
             break;
           }
         }
-      } else converted = value(raw, type);
+      } else converted = variableValue(raw, type);
       if (converted === undefined) {
         warnings.push(`${variable.name}: no usable value in mode ${modeId}, skipped`);
         return;
@@ -267,4 +271,264 @@ export function fromFigmaVariables(input: Json): {
   }
 
   return { files: Object.fromEntries(files), themes: Object.fromEntries(themes), warnings };
+}
+
+/** Сверка готового экспорта без сети. Стабильная привязка важнее имени и совпадения цвета. */
+export function compareVariables(
+  input: Json,
+  model: TokenbookModel,
+  mapping: Record<string, string> = {},
+  select: string[] = [],
+  ancestor?: Json
+) {
+  const copy = structuredClone(input);
+  const meta = isObject(copy.meta) ? copy.meta : copy;
+  if (!isObject(meta.variables) || !isObject(meta.variableCollections))
+    throw new Error('Expected variables and variableCollections in a Figma export.');
+  const variables = Object.values(meta.variables as Record<string, FigmaVariable>);
+  const collections = meta.variableCollections as Record<string, FigmaCollection>;
+  const original = ancestor && (isObject(ancestor.meta) ? ancestor.meta : ancestor);
+  const prior = new Map(
+    Object.values((original?.variables ?? {}) as Record<string, FigmaVariable>).map((v) => [
+      v?.id,
+      v,
+    ])
+  );
+  if (
+    original &&
+    (!isObject(original.variables) ||
+      prior.size !== Object.keys(original.variables).length ||
+      [...prior.values()].some((v) => !v?.id || !isObject(v.valuesByMode)))
+  )
+    throw new Error('Invalid original Figma export. Check variable ids and modes.');
+  for (const collection of Object.values(collections)) {
+    if (
+      !Array.isArray(collection?.modes) ||
+      collection.modes.some((mode) => !mode?.modeId || typeof mode.name !== 'string') ||
+      new Set(collection.modes.map((mode) => mode.modeId)).size !== collection.modes.length
+    )
+      throw new Error('Invalid Figma modes. Check names and ids.');
+  }
+  const projectProposals = [];
+  const tokens = new Map(modelTokens(model).map(({ token }) => [token.id, token]));
+  const links = new Map<string, string[]>();
+  const ids = new Map<string, string>();
+  const byId = new Map<string, FigmaVariable>();
+  for (const variable of variables) {
+    if (!variable?.id || !variable.name || !isObject(variable.valuesByMode) || ids.has(variable.id))
+      throw new Error('Missing or duplicate Figma variable id.');
+    const id = Object.hasOwn(mapping, variable.id)
+      ? mapping[variable.id]
+      : pathOf(variable.name).join('.');
+    byId.set(variable.id, variable);
+    ids.set(variable.id, id);
+    links.set(id, [...(links.get(id) ?? []), variable.id]);
+  }
+  const rows = [];
+  for (const variable of variables) {
+    const id = ids.get(variable.id)!;
+    const collection = Object.hasOwn(collections, variable.variableCollectionId)
+      ? collections[variable.variableCollectionId]
+      : undefined;
+    const token = tokens.get(id);
+    const type = typeOf(variable);
+    const source = {
+      variableId: variable.id,
+      name: variable.name,
+      collection: collection?.name,
+      id,
+      type,
+      matchedBy: Object.hasOwn(mapping, variable.id) ? 'id' : 'name',
+    };
+    if (!collection?.modes?.length) {
+      rows.push({ ...source, status: 'missing-collection' });
+      continue;
+    }
+    for (const item of collection.modes) {
+      const key = slug(item.name);
+      const modes =
+        collection.modes.length === 1
+          ? model.modes
+          : model.modes.filter((mode) => slug(mode) === key);
+      const current = variable.valuesByMode[item.modeId];
+      const row = { ...source, modeId: item.modeId, mode: item.name, themes: modes, current };
+      if (
+        links.get(id)!.length !== 1 ||
+        !item.modeId ||
+        collection.modes.filter((mode) => mode.modeId === item.modeId).length !== 1 ||
+        (collection.modes.length > 1 &&
+          (modes.length > 1 || collection.modes.filter((m) => slug(m.name) === key).length > 1))
+      ) {
+        rows.push({ ...row, status: 'ambiguous' });
+        continue;
+      }
+      if (!token || !modes.length) {
+        rows.push({ ...row, status: token ? 'missing-theme' : 'missing-token' });
+        continue;
+      }
+      if (!type || modes.some((mode) => (token.modes[mode]?.type ?? token.type) !== type)) {
+        rows.push({ ...row, status: type ? 'type-mismatch' : 'unsupported' });
+        continue;
+      }
+      const values = modes.map((mode) => {
+        const value = token.modes[mode];
+        if (!value) return;
+        if (value.aliases.length) {
+          const target = links.get(value.aliases[0]);
+          return target?.length === 1 && byId.get(target[0])?.resolvedType === variable.resolvedType
+            ? { type: 'VARIABLE_ALIAS', id: target[0] }
+            : undefined;
+        }
+        if (type === 'color') {
+          const color = value.value;
+          if (
+            isObject(color) &&
+            color.colorSpace === 'srgb' &&
+            Array.isArray(color.components) &&
+            color.components.length === 3 &&
+            [...color.components, color.alpha ?? 1].every(
+              (channel) => typeof channel === 'number' && channel >= 0 && channel <= 1
+            )
+          ) {
+            const [r, g, b] = color.components;
+            return { r, g, b, a: color.alpha ?? 1 };
+          }
+          const rgba = parseSrgb(value.css);
+          if (rgba) return { r: rgba[0] / 255, g: rgba[1] / 255, b: rgba[2] / 255, a: rgba[3] };
+        }
+        if (type === 'dimension' && isObject(value.value) && value.value.unit === 'px')
+          return value.value.value;
+        if (type === 'number' || type === 'fontFamily')
+          return typeof value.value === 'number' || typeof value.value === 'string'
+            ? value.value
+            : undefined;
+      });
+      const proposed = values[0];
+      if (proposed === undefined || values.some((value) => !isDeepStrictEqual(value, proposed))) {
+        rows.push({ ...row, status: proposed === undefined ? 'unsupported' : 'ambiguous' });
+        continue;
+      }
+      const previous = prior.get(variable.id)?.valuesByMode[item.modeId];
+      // Figma может опустить непрозрачный alpha и округлить каналы в одном из экспортов.
+      const [equal, unchanged, alreadyInProject] = [
+        [current, proposed],
+        [previous, current],
+        [previous, proposed],
+      ].map(
+        ([left, right]) =>
+          isDeepStrictEqual(left, right) ||
+          (type === 'color' &&
+            isObject(left) &&
+            isObject(right) &&
+            ['r', 'g', 'b', 'a'].every((k) => {
+              const a = k === 'a' ? (left.a ?? 1) : left[k],
+                b = k === 'a' ? (right.a ?? 1) : right[k];
+              return (
+                typeof a === 'number' &&
+                typeof b === 'number' &&
+                (Math.abs(a - b) < 0.00001 || a.toFixed(4) === b.toFixed(4))
+              );
+            }))
+      );
+      const status = equal
+        ? 'same'
+        : ancestor && !unchanged
+          ? alreadyInProject
+            ? 'figma-changed'
+            : 'conflict'
+          : 'different';
+      if (status === 'figma-changed') {
+        let converted = variableValue(current, type);
+        if (isObject(current) && current.type === 'VARIABLE_ALIAS') {
+          const ref = ids.get(String(current.id));
+          const target = ref && tokens.get(ref);
+          if (
+            ref &&
+            target &&
+            links.get(ref)?.length === 1 &&
+            modes.every((mode) => {
+              const value = target.modes[mode];
+              return (
+                value &&
+                (value.type ?? target.type) === type &&
+                ref !== id &&
+                !value.aliases.includes(id)
+              );
+            })
+          )
+            converted = '{' + ref + '}';
+        }
+        if (converted !== undefined)
+          projectProposals.push({
+            id,
+            themes: modes,
+            variableId: variable.id,
+            modeId: item.modeId,
+            token: { $type: type, $value: converted },
+          });
+      }
+      const selected = select.includes(variable.id) && status === 'different';
+      rows.push({ ...row, status, proposed, selected });
+      if (selected) variable.valuesByMode[item.modeId] = proposed;
+    }
+  }
+  // Две допустимые по отдельности правки могут вместе замкнуть ссылки.
+  for (const mode of model.modes) {
+    const changed = new Map<string, string | undefined>();
+    for (const proposal of projectProposals) {
+      if (!proposal.themes.includes(mode)) continue;
+      const value = proposal.token.$value;
+      changed.set(
+        proposal.id,
+        typeof value === 'string' ? /^\{([^{}]+)\}$/.exec(value)?.[1] : undefined
+      );
+    }
+    const checked = new Set<string>();
+    for (const start of changed.keys()) {
+      const path = new Set<string>();
+      let id: string | undefined = start;
+      while (id && !checked.has(id)) {
+        if (path.has(id)) throw new Error('Circular Figma alias for ' + id + ' in ' + mode);
+        path.add(id);
+        id = changed.has(id) ? changed.get(id) : tokens.get(id)?.modes[mode]?.aliases[0];
+      }
+      for (const token of path) checked.add(token);
+    }
+  }
+  for (const id of select) {
+    const selected = rows.filter((row) => row.variableId === id);
+    if (!selected.length || selected.some((row) => !['same', 'different'].includes(row.status)))
+      throw new Error('Resolve missing or conflicting values before selecting ' + id);
+    // При частичной выгрузке ссылка может замкнуться через неизменённую переменную.
+    const start = byId.get(id)!;
+    for (const mode of collections[start.variableCollectionId].modes) {
+      const seen = new Set<string>();
+      let variable = start;
+      let modeId = mode.modeId;
+      while (true) {
+        const key = JSON.stringify([variable.id, modeId]);
+        if (seen.has(key))
+          throw new Error('Circular Figma alias for ' + id + '. Review the selection.');
+        seen.add(key);
+        const value = variable.valuesByMode[modeId];
+        if (value == null) throw new Error('Missing Figma value for ' + variable.id);
+        if (!isObject(value) || value.type !== 'VARIABLE_ALIAS') break;
+        const target = byId.get(String(value.id));
+        const collection = target && collections[target.variableCollectionId];
+        if (!target || target.resolvedType !== start.resolvedType || !collection?.modes?.length)
+          throw new Error('Invalid Figma alias for ' + id);
+        const matching = collection.modes.filter((m) => slug(m.name) === slug(mode.name));
+        if (matching.length > 1) throw new Error('Ambiguous Figma mode for ' + id);
+        modeId = matching[0]?.modeId ?? collection.defaultModeId;
+        variable = target;
+      }
+    }
+  }
+  return {
+    rows,
+    projectProposals,
+    unmapped: [...tokens.keys()].filter((id) => !links.has(id)),
+    missingIds: Object.keys(mapping).filter((key) => !ids.has(key)),
+    copy,
+  };
 }

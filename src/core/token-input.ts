@@ -6,6 +6,15 @@ import { DTCG_TYPES, validateValue } from './check.ts';
 import { isObject } from './json.ts';
 import { ALIAS } from './token-document.ts';
 
+export class TokenInputError extends Error {
+  readonly code: 'token-exists' | 'unreadable-value';
+
+  constructor(code: TokenInputError['code'], message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export interface ValueInput {
   text: string;
   /** Сложное значение: в поле многострочный JSON. */
@@ -150,7 +159,10 @@ export function parseInput(type: string, text: string, raw: unknown): unknown {
       try {
         result = JSON.parse(value);
       } catch {
-        throw new Error(`Cannot read the value: ${value || '(empty)'}`);
+        throw new TokenInputError(
+          'unreadable-value',
+          `Cannot read the value: ${value || '(empty)'}`
+        );
       }
     }
   }

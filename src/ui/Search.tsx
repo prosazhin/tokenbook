@@ -1,7 +1,7 @@
 'use client';
 
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/20/solid';
-import { Dialog, Input } from '@prosazhin/pbcomponents';
+import { Button, Dialog, Input } from '@prosazhin/pbcomponents';
 import clsx from 'clsx';
 import { useRouter } from 'next/navigation';
 import { TOKENS_PAGE } from '../core/features.ts';
@@ -31,6 +31,8 @@ interface SearchProps {
     search: string;
     placeholder: string;
     empty: string;
+    loadError: string;
+    retry: string;
     nearest: string;
     start: string;
     close: string;
@@ -70,16 +72,19 @@ const resultHref = (route: string, result: SearchResult) =>
  * (Dialog pbcomponents): кнопкой, `/` или Cmd/Ctrl+K.
  */
 const Search = ({ index: source, route, labels, className }: SearchProps) => {
-  const [loaded, setLoaded] = useState<SearchIndex | null>(null);
-  const index = typeof source === 'string' ? (loaded ?? EMPTY) : source;
-  const pending = typeof source === 'string' && !loaded;
+  const [loaded, setLoaded] = useState<SearchIndex | 'error' | null>(null);
+  const index =
+    typeof source !== 'string' ? source : loaded === 'error' ? EMPTY : (loaded ?? EMPTY);
+  const failed = typeof source === 'string' && loaded === 'error';
   const prepare = () => {
-    if (typeof source !== 'string' || loaded) return;
-    void loadIndex(source).then(setLoaded, () => {});
+    if (typeof source !== 'string' || (loaded && loaded !== 'error')) return;
+    setLoaded(null);
+    void loadIndex(source).then(setLoaded, () => setLoaded('error'));
   };
   const router = useRouter();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const [opened, setOpened] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -109,11 +114,9 @@ const Search = ({ index: source, route, labels, className }: SearchProps) => {
   // при каждом открытии фокус ставим в поле сами, иначе первые буквы уходят мимо.
   useEffect(() => {
     if (!opened) return;
-    const frame = requestAnimationFrame(() =>
-      document.getElementById(`tb-search-${id}`)?.querySelector('input')?.focus()
-    );
+    const frame = requestAnimationFrame(() => input.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [opened, id]);
+  }, [opened]);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -135,13 +138,14 @@ const Search = ({ index: source, route, labels, className }: SearchProps) => {
 
   const go = (result?: SearchResult) => {
     if (!result) return;
+    if (!window.dispatchEvent(new Event('tokenbook:before-navigate', { cancelable: true }))) return;
     setOpened(false);
     // На странице токенов — только открыть диалог, без прокрутки наверх.
     const here = window.location.pathname.replace(/\/$/, '').endsWith(`/${TOKENS_PAGE}`);
     router.push(resultHref(route, result), { scroll: !here });
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -150,7 +154,8 @@ const Search = ({ index: source, route, labels, className }: SearchProps) => {
       document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: 'nearest' });
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      go(results[active]);
+      if (failed) prepare();
+      else go(results[active]);
     }
   };
 
@@ -186,13 +191,12 @@ const Search = ({ index: source, route, labels, className }: SearchProps) => {
         >
           <Dialog.Content>
             <Dialog.Header className='tb-root'>
-              <div
-                onKeyDown={onKeyDown}
-                className='tb:relative'
-              >
+              <div className='tb:relative'>
                 <Input size='m'>
                   <Input.Control
+                    ref={input}
                     autoFocus
+                    onKeyDown={onKeyDown}
                     value={query}
                     onChange={(value) => {
                       setQuery(value);
@@ -214,6 +218,7 @@ const Search = ({ index: source, route, labels, className }: SearchProps) => {
                     onClick={() => {
                       setQuery('');
                       setActive(0);
+                      input.current?.focus();
                     }}
                     className='tb:text-text-secondary tb:hover:text-text-primary tb:absolute tb:top-1/2 tb:right-8 tb:-translate-y-1/2 tb:rounded-6 tb:p-4 tb:transition-colors tb:duration-150'
                   >
@@ -225,13 +230,33 @@ const Search = ({ index: source, route, labels, className }: SearchProps) => {
             <Dialog.Body className='tb-root'>
               {/* Высота области постоянная: список прокручивается внутри, окно не прыгает. */}
               <div className='tb-scroll tb:h-[min(420px,60vh)] tb:overflow-y-auto'>
-                {!typed && (
+                {failed && (
+                  <div className='tb:flex tb:h-full tb:flex-col tb:items-center tb:justify-center tb:gap-y-12 tb:text-center'>
+                    <p
+                      role='alert'
+                      className='tb:text-t14 tb:text-text-secondary'
+                    >
+                      {labels.loadError}
+                    </p>
+                    <Button
+                      size='s'
+                      color='secondary'
+                      onClick={() => {
+                        prepare();
+                        input.current?.focus();
+                      }}
+                    >
+                      {labels.retry}
+                    </Button>
+                  </div>
+                )}
+                {!typed && !failed && (
                   <div className='tb:flex tb:h-full tb:flex-col tb:items-center tb:justify-center tb:gap-y-8 tb:text-center'>
                     <MagnifyingGlassIcon className='tb:text-text-secondary tb:size-32' />
                     <p className='tb:text-t14 tb:text-text-secondary'>{labels.start}</p>
                   </div>
                 )}
-                {typed && results.length === 0 && !pending && (
+                {typed && results.length === 0 && index !== EMPTY && (
                   <p
                     role='status'
                     className='tb:text-t14 tb:text-text-secondary tb:flex tb:h-full tb:items-center tb:justify-center tb:text-center'

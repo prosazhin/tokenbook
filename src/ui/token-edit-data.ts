@@ -40,3 +40,8 @@ export function peekTokenEdit(endpoint: string, id: string): TokenEdit | undefin
 export function forgetTokenEdit(endpoint: string, id: string) {
   cache.delete(keyOf(endpoint, id));
 }
+
+/** После внешней правки данные, загруженные при наведении, больше не актуальны. */
+export function clearTokenEdits() {
+  cache.clear();
+}

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { cache as cacheForRender } from 'react';
 import { changelogFiles } from '../core/changelog.ts';
+import { publishedModel } from '../core/context.ts';
 import { buildModel } from '../core/load.ts';
 import { pageFiles } from '../core/pages.ts';
 import { ruleFiles } from '../core/rules.ts';
@@ -33,7 +35,6 @@ export function createModelReader(
     const load = () =>
       readConfiguredProject(options.config, options.cwd, async (config) => {
         const localized = locale ? { ...config, locale } : config;
-        if (!development) return buildModel(localized, { preview: edit });
 
         const revision = async () => {
           const { rootDir } = config;
@@ -49,9 +50,7 @@ export function createModelReader(
             [config.brand?.logo?.trim(), config.brand?.logoDark?.trim()].flatMap((file) =>
               file && !/^(?:https?:\/\/|data:image\/)/.test(file) ? [resolve(rootDir, file)] : []
             ),
-            config.translations?.[localized.locale] === undefined
-              ? []
-              : [resolve(rootDir, config.translations[localized.locale])],
+            Object.values(config.translations ?? {}).map((path) => resolve(rootDir, path)),
           ]);
           const versions = await Promise.all(
             [...new Set(files.flat())].sort().map(async (file) => {
@@ -70,13 +69,20 @@ export function createModelReader(
               }
             })
           );
-          return JSON.stringify([config, process.env.TOKENBOOK_MCP, versions]);
+          return createHash('sha256')
+            .update(JSON.stringify([config, process.env.TOKENBOOK_MCP, versions]))
+            .digest('hex');
         };
-        const before = await revision();
+        const before = development ? await revision() : undefined;
         const saved = devCache.get(key);
-        if (saved?.revision === before) return saved.model;
-        const model = await buildModel(localized, { preview: edit });
-        if (before === (await revision())) devCache.set(key, { revision: before, model });
+        if (saved && saved.revision === before) return saved.model;
+        const loaded = await buildModel(localized, { preview: edit, includeReferences: edit });
+        // Убираем связи со скрытыми токенами до рендера страниц и сборки JSON карточек.
+        const model = !edit && loaded.hiddenTokenGroups?.length ? publishedModel(loaded) : loaded;
+        if (before && before === (await revision())) {
+          if (edit) model.devRevision = before;
+          devCache.set(key, { revision: before, model });
+        }
         return model;
       });
     if (development) return load();

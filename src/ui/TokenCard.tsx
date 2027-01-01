@@ -32,6 +32,11 @@ import { curveOf, EasingCurve, MotionDemo } from './views/motion-parts.tsx';
 import { previewStage, TokenPreview } from './views/previews.tsx';
 
 // Правка правил — только в dev: в сборке слот просто показывает правило, а код правки в браузер не попадает.
+const AskAssistant =
+  process.env.TOKENBOOK_BUILD === '1'
+    ? () => null
+    : dynamic(() => import('./Assistant.tsx').then((m) => m.AskAssistant));
+
 const RuleSlot =
   process.env.TOKENBOOK_BUILD === '1'
     ? ({ children }: { children?: ReactNode }) => children ?? null
@@ -146,7 +151,7 @@ const ColorFormats = ({
         >
           <dt className={onSurface ? 'tb:opacity-60' : 'tb:text-text-secondary'}>{label}</dt>
           <dd className='tb:min-w-0'>
-            <code className='tb:break-words'>{text}</code>
+            <code className='tb:wrap-anywhere'>{text}</code>
           </dd>
           <dd>
             <CopyButton
@@ -278,7 +283,7 @@ const TokenCard = ({ token, context }: { token: TokenModel; context: CardContext
               </span>
               {info && (
                 <span className='tb:text-t12 tb:text-text-secondary tb:break-all'>
-                  {info.type} · {info.css}
+                  {info.type} <code className='tb:ml-4'>{info.css}</code>
                 </span>
               )}
             </span>
@@ -347,7 +352,7 @@ const TokenCard = ({ token, context }: { token: TokenModel; context: CardContext
       )}
 
       <section>
-        <Title>{t.value}</Title>
+        <TitleRow action={edit && <AskAssistant target={token.id} />}>{t.value}</TitleRow>
         <div className='tb:flex tb:flex-col tb:gap-12'>
           {modes.map((mode) => {
             const value = mode ? token.modes[mode] : Object.values(token.modes)[0];
@@ -398,7 +403,7 @@ const TokenCard = ({ token, context }: { token: TokenModel; context: CardContext
                 ) : (
                   <code
                     className={clsx(
-                      'tb:text-t14 tb:break-words tb:whitespace-pre-wrap',
+                      'tb:text-t14 tb:wrap-anywhere tb:whitespace-pre-wrap',
                       !surface && 'tb:text-text-primary'
                     )}
                   >
@@ -437,10 +442,9 @@ const TokenCard = ({ token, context }: { token: TokenModel; context: CardContext
           <Title>{t.inCode}</Title>
           <dl className='tb:border-secondary-200 tb:text-t14 tb:border-y'>
             {[
-              { label: t.variable, value: token.cssVar, copy: `var(${token.cssVar})` },
-              ...(usage !== `var(${token.cssVar})`
-                ? [{ label: t.usage, value: usage, copy: usage }]
-                : []),
+              usage === `var(${token.cssVar})`
+                ? { label: t.variable, value: token.cssVar, copy: usage }
+                : { label: t.usage, value: usage, copy: usage },
               ...(context.code ? codeNames(token, context.code) : token.code).map(
                 (item, index) => ({
                   key: `code-${index}`,
@@ -454,9 +458,9 @@ const TokenCard = ({ token, context }: { token: TokenModel; context: CardContext
                 key={'key' in row ? row.key : row.label}
                 className='tb:border-secondary-200 tb:desktop:grid-cols-[120px_minmax(0,1fr)] tb:grid tb:grid-cols-1 tb:items-center tb:gap-x-16 tb:gap-y-4 tb:border-t tb:py-10 tb:first:border-t-0'
               >
-                <dt className='tb:text-text-secondary'>{row.label}</dt>
+                <dt className='tb:text-text-secondary tb:wrap-anywhere'>{row.label}</dt>
                 <dd className='tb:flex tb:items-center tb:justify-between tb:gap-x-12'>
-                  <code className='tb:text-t14 tb:text-text-primary tb:break-words tb:whitespace-pre-wrap'>
+                  <code className='tb:text-t14 tb:text-text-primary tb:wrap-anywhere tb:whitespace-pre-wrap'>
                     {row.value}
                   </code>
                   <CopyButton

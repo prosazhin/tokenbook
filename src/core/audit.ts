@@ -1311,7 +1311,7 @@ export function formatAuditReport(model: TokenbookModel, audit: Audit, limit = 1
   return [
     ...lines,
     '',
-    `${score ? `Score ${score.score}/100 · ` : ''}${violations} failing, ${review} to review · ${sections.length} checks`,
+    `${score ? `Score ${score.score}/100, ` : ''}${violations} failing, ${review} to review, ${sections.length} checks`,
   ].join('\n');
 }
 

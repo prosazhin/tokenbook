@@ -1,3 +1,12 @@
+import { assistant } from '../core/assistant.ts';
+import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import { glob, convertPathToPattern } from 'tinyglobby';
+import { USAGE_IGNORE, USAGE_EXTENSIONS } from '../core/scan.ts';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { resolve } from 'node:path';
+import { impactView } from '../core/impact-view.ts';
 import {
   createToken,
   deleteToken,
@@ -5,10 +14,13 @@ import {
   readToken,
   tokenCreateOptions,
   RuleRevisionError,
+  MissingTokenError,
   TokenRevisionError,
   updateToken,
   writeRule,
 } from '../core/edit.ts';
+import { TokenInputError } from '../core/token-input.ts';
+import { TokenReferenceError } from '../core/token-document.ts';
 import {
   connectExistingTokens,
   createExtractedTokens,
@@ -52,6 +64,8 @@ function editGuard(request: Request, enabled: boolean, write = false) {
 
 /** После этих правок обновляем копии файлов контекста на диске. */
 const SYNC_ACTIONS = new Set([
+  'ai-apply',
+  'ai-undo',
   'rule',
   'token',
   'token-create',
@@ -83,7 +97,7 @@ export function createEditRoute(
     const found = modelTokens(await readModel()).find(({ token }) => token.id === id);
     if (!found) {
       if (updating) throw new TokenRevisionError();
-      throw new Error(`Unknown token: ${id}`);
+      throw new MissingTokenError(`Unknown token: ${id}`);
     }
     return found.token.type;
   };
@@ -96,6 +110,118 @@ export function createEditRoute(
       const params = new URL(request.url).searchParams;
       return inEditQueue(async () => {
         try {
+          let ref = params.has('revision') ? params.get('base') : params.get('impact');
+          if (
+            ref !== null &&
+            (!/^[\p{L}\p{N}_][\p{L}\p{N}_.\/~^@-]{0,199}$/u.test(ref) || ref.includes('..'))
+          ) {
+            if (!params.has('revision')) return Response.json({ error: 'base' }, { status: 400 });
+            ref = null;
+          }
+          if (params.has('revision')) {
+            if (request.headers.get('x-tokenbook-edit') !== '1')
+              return Response.json({ error: 'Forbidden' }, { status: 403 });
+            try {
+              const model = await readModel();
+              if (!model.devRevision) return Response.json({ pending: true });
+              // Код влияет только на локальный отчёт. Не пересобираем каталог при правке CSS.
+              let usageRevision: string | undefined;
+              if (params.has('git')) {
+                const config = await loadConfig(options.config, options.cwd);
+                if (config.usage?.length) {
+                  const hash = createHash('sha256');
+                  for (const path of config.usage) {
+                    const info = await stat(resolve(config.rootDir, path)).catch(() => null);
+                    if (!info) {
+                      hash.update(JSON.stringify([path, null]));
+                      continue;
+                    }
+                    const files = info.isDirectory()
+                      ? await glob(
+                          convertPathToPattern(path).replace(/\/+$/, '') +
+                            '/**/*.{' +
+                            USAGE_EXTENSIONS +
+                            '}',
+                          {
+                            cwd: config.rootDir,
+                            absolute: true,
+                            ignore: USAGE_IGNORE,
+                            followSymbolicLinks: false,
+                          }
+                        )
+                      : [resolve(config.rootDir, path)];
+                    files.sort();
+                    for (let i = 0; i < files.length; i += 64) {
+                      const versions = await Promise.all(
+                        files.slice(i, i + 64).map(async (file) => {
+                          const meta = await stat(file, { bigint: true }).catch(() => null);
+                          return [
+                            file,
+                            String(meta?.mtimeNs),
+                            String(meta?.ctimeNs),
+                            String(meta?.size),
+                          ];
+                        })
+                      );
+                      hash.update(JSON.stringify(versions));
+                    }
+                  }
+                  usageRevision = hash.digest('hex');
+                }
+              }
+              const head = params.has('git')
+                ? await promisify(execFile)(
+                    'git',
+                    ref && ref !== 'HEAD'
+                      ? ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}']
+                      : ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'],
+                    { cwd: await rootDirOf() }
+                  ).then(
+                    (r) => r.stdout.trim(),
+                    () => null
+                  )
+                : undefined;
+              return Response.json(
+                { revision: model.devRevision, head, usageRevision },
+                { headers: { 'cache-control': 'no-store' } }
+              );
+            } catch {
+              return Response.json({ pending: true }, { headers: { 'cache-control': 'no-store' } });
+            }
+          }
+          if (ref !== null) {
+            if (request.headers.get('x-tokenbook-edit') !== '1')
+              return Response.json({ error: 'Forbidden' }, { status: 403 });
+            if (typeof options.config !== 'string')
+              return Response.json({ error: 'config' }, { status: 400 });
+            try {
+              const model = await readModel();
+              const result = await impactView(
+                resolve(options.cwd ?? process.cwd(), options.config),
+                ref,
+                true,
+                model
+              );
+              return Response.json(result, {
+                headers: {
+                  'Cache-Control': 'no-store',
+                  'x-tokenbook-revision': model.devRevision ?? '',
+                },
+              });
+            } catch (error) {
+              const message = (error as Error).message;
+              return Response.json(
+                {
+                  error: message.startsWith('Not a git')
+                    ? 'git'
+                    : message.startsWith('git archive') || message.includes('does not exist at')
+                      ? 'base'
+                      : 'compare',
+                },
+                { status: 400 }
+              );
+            }
+          }
           if (params.has('token-create')) {
             return Response.json(await tokenCreateOptions(options.config, options.cwd));
           }
@@ -115,7 +241,10 @@ export function createEditRoute(
           }
           return Response.json({ error: 'Unknown request' }, { status: 400 });
         } catch (error) {
-          return Response.json({ error: (error as Error).message }, { status: 404 });
+          return Response.json(
+            { error: (error as Error).message },
+            { status: params.has('token') && !(error instanceof MissingTokenError) ? 503 : 404 }
+          );
         }
       });
     },
@@ -124,10 +253,41 @@ export function createEditRoute(
       if (denied) return denied;
       try {
         const body = (await request.json()) as Record<string, unknown>;
+        const runAI = async (network: boolean) => {
+          try {
+            return await assistant(
+              await rootDirOf(),
+              typeof options.config === 'string'
+                ? resolve(options.cwd ?? process.cwd(), options.config)
+                : undefined,
+              body,
+              network ? () => inEditQueue(() => readModel()) : () => readModel(),
+              request.signal
+            );
+          } catch {
+            return Response.json(
+              {
+                error: network
+                  ? 'provider'
+                  : body.action === 'ai-apply' || body.action === 'ai-undo'
+                    ? 'changed'
+                    : 'invalid',
+              },
+              { status: 400 }
+            );
+          }
+        };
+        // Не задерживаем сохранение и слежение за файлами, пока отвечает провайдер.
+        if (body.action === 'ai-models' || body.action === 'ai-chat') return runAI(true);
+        if (['ai-status', 'ai-select', 'ai-review'].includes(String(body.action)))
+          return inEditQueue(() => runAI(false));
         return await inEditQueue(async () => {
           let sync = SYNC_ACTIONS.has(String(body.action));
           const result = await (async () => {
             switch (body.action) {
+              case 'ai-apply':
+              case 'ai-undo':
+                return runAI(false);
               case 'rule': {
                 const expected = body.expected;
                 if (
@@ -347,7 +507,13 @@ export function createEditRoute(
         });
       } catch (error) {
         return Response.json(
-          { error: (error as Error).message },
+          {
+            error: (error as Error).message,
+            ...(error instanceof TokenInputError ? { code: error.code } : {}),
+            ...(error instanceof TokenReferenceError && error.kind === 'unknown'
+              ? { code: 'unknown-reference', ref: error.ref }
+              : {}),
+          },
           {
             status:
               error instanceof TokenRevisionError ||

@@ -1,3 +1,4 @@
+import { ChevronDownIcon } from '@heroicons/react/16/solid';
 import { CommandLineIcon, DocumentTextIcon, LinkIcon } from '@heroicons/react/24/outline';
 import { Badge } from '@prosazhin/pbcomponents';
 import { contextFiles, enabledContextFiles } from '../core/context.ts';
@@ -5,6 +6,7 @@ import { MCP_TOOLS, type ContextFile, type McpToolId } from '../core/features.ts
 import type { TokenbookModel } from '../core/types.ts';
 import type { Messages } from '../i18n.ts';
 import ContextTabs from './ContextTabs.tsx';
+import CopyButton from './CopyButton.tsx';
 import PageHeader from './PageHeader.tsx';
 import PageTabs from './PageTabs.tsx';
 import Snippet from './Snippet.tsx';
@@ -29,7 +31,7 @@ const MCP_GROUPS = [
     id: 'details',
     tools: ['get_token', 'resolve_reference', 'get_rules', 'list_rules', 'get_changelog'],
   },
-  { id: 'checks', tools: ['get_audit', 'check_contrast'] },
+  { id: 'checks', tools: ['get_audit', 'check_contrast', 'get_impact'] },
 ] as const;
 
 /** Примеры запросов агенту к MCP-серверу: какие инструменты он для этого вызовет. */
@@ -37,6 +39,7 @@ const MCP_EXAMPLES = [
   { id: 'build', tools: ['find_tokens', 'get_token', 'get_rules'] },
   { id: 'review', tools: ['list_tokens', 'find_tokens'] },
   { id: 'contrast', tools: ['check_contrast'] },
+  { id: 'impact', tools: ['get_impact'] },
   { id: 'audit', tools: ['get_audit', 'get_token'] },
 ] as const;
 
@@ -57,13 +60,15 @@ const AgentsPage = async ({
     process.env.TOKENBOOK_BUILD === '1' ? null : (await import('./McpModeSwitch.tsx')).default;
   const contents = contextFiles(contextModel ?? model, { baseUrl: contextUrl ?? siteUrl, siteUrl });
   const files = enabledContextFiles(model);
-  const toolOn = (name: McpToolId) => model.mcpTools[name] !== false;
+  const toolOn = (name: McpToolId) =>
+    model.mcpTools[name] !== false &&
+    (name !== 'get_impact' || (model.preview && model.publish.changelog));
   const mcpOn = model.mcp === 'public' && MCP_TOOLS.some(toolOn);
   const groups = MCP_GROUPS.map((group) => ({
     ...group,
     tools: group.tools.filter(toolOn),
   })).filter((group) => group.tools.length > 0);
-  const examples = MCP_EXAMPLES.filter((example) => example.tools.every(toolOn));
+  const examples = mcpOn ? MCP_EXAMPLES.filter((example) => example.tools.every(toolOn)) : [];
   // Относительный адрес в образце бесполезен агенту: Snippet подставит адрес сайта в браузере.
   const root =
     contextUrl === undefined
@@ -101,7 +106,7 @@ const AgentsPage = async ({
     {
       id: 'codex',
       ...t.agentsMcp.clients.codex,
-      snippets: [`[mcp_servers.tokenbook]\nurl = "${mcpUrl}"`],
+      snippets: [`codex mcp add tokenbook --url ${mcpUrl}`],
     },
   ];
 
@@ -176,6 +181,26 @@ const AgentsPage = async ({
       <section className='tb:flex tb:flex-col tb:gap-y-16'>
         <h2 className='tb:text-h24 tb:text-text-primary'>{t.agentsMcp.howTitle}</h2>
         <p className='tb:text-t16 tb:text-text-primary tb:max-w-680'>{t.agentsMcp.how}</p>
+        {(examples.length > 0 || model.preview) && (
+          <div className='tb:flex tb:flex-wrap tb:gap-x-16 tb:gap-y-8 tb:text-t14'>
+            {examples.length > 0 && (
+              <a
+                className='tb-link'
+                href='#examples'
+              >
+                {t.agentsMcp.examplesTitle}
+              </a>
+            )}
+            {model.preview && (
+              <a
+                className='tb-link'
+                href='#tasks'
+              >
+                {t.agentsMcp.tasksTitle}
+              </a>
+            )}
+          </div>
+        )}
         {McpModeSwitch && model.preview && <McpModeSwitch mode={model.mcp} />}
       </section>
 
@@ -205,99 +230,139 @@ const AgentsPage = async ({
       </section>
 
       {mcpOn && (
-        <>
-          <section className='tb:flex tb:flex-col tb:gap-y-16'>
-            <h2 className='tb:text-h24 tb:text-text-primary'>{t.agentsMcp.connect}</h2>
-            <div className='tb:flex tb:flex-col tb:gap-y-16'>
-              {clients.map((client) => (
-                <div
-                  key={client.id}
-                  className='tb:border-secondary-200 tb:flex tb:flex-col tb:gap-y-16 tb:rounded-16 tb:border tb:p-20'
+        <section className='tb:flex tb:flex-col tb:gap-y-16'>
+          <h2 className='tb:text-h24 tb:text-text-primary'>{t.agentsMcp.connect}</h2>
+          <div className='tb:flex tb:flex-col tb:gap-y-16'>
+            {clients.map((client) => (
+              <div
+                key={client.id}
+                className='tb:border-secondary-200 tb:flex tb:flex-col tb:gap-y-16 tb:rounded-16 tb:border tb:p-20'
+              >
+                <h3 className='tb:text-tm20 tb:text-text-primary'>{client.title}</h3>
+                <div className='tb:flex tb:flex-col tb:gap-y-8'>
+                  <p className='tb:text-t16 tb:text-text-primary'>{client.hint}</p>
+                  {client.snippets.map((snippet) => (
+                    <Snippet
+                      key={snippet}
+                      value={snippet}
+                      labels={labels}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {examples.length > 0 && (
+        <section
+          id='examples'
+          className='tb:flex tb:scroll-mt-(--tb-top) tb:flex-col tb:gap-y-16'
+        >
+          <h2 className='tb:text-h24 tb:text-text-primary'>{t.agentsMcp.examplesTitle}</h2>
+          <ul className='tb:border-secondary-200 tb:divide-secondary-200 tb:divide-y tb:rounded-16 tb:border'>
+            {examples.map(({ id, tools }) => {
+              const { title, prompt } = t.agentsMcp.examples[id];
+              return (
+                <li
+                  key={id}
+                  className='tb:flex tb:flex-col tb:gap-y-8 tb:p-16 tb:wrap-anywhere'
                 >
-                  <h3 className='tb:text-tm20 tb:text-text-primary'>{client.title}</h3>
-                  <div className='tb:flex tb:flex-col tb:gap-y-8'>
-                    <p className='tb:text-t16 tb:text-text-primary'>{client.hint}</p>
-                    {client.snippets.map((snippet) => (
-                      <Snippet
-                        key={snippet}
-                        value={snippet}
-                        labels={labels}
-                      />
+                  <div className='tb:flex tb:items-start tb:justify-between tb:gap-12'>
+                    <div className='tb:flex tb:min-w-0 tb:max-w-680 tb:flex-col tb:gap-y-4'>
+                      <h3 className='tb:text-tm16 tb:text-text-primary'>{title}</h3>
+                      <p className='tb:text-t16 tb:text-text-primary'>{prompt}</p>
+                    </div>
+                    <CopyButton
+                      value={prompt}
+                      label={`${labels.copy} · ${title}`}
+                      copiedLabel={labels.copied}
+                      theme='border'
+                    />
+                  </div>
+                  <div className='tb:flex tb:flex-wrap tb:gap-6'>
+                    {tools.map((name) => (
+                      <Badge
+                        key={name}
+                        size='xs'
+                        color='secondary'
+                        theme='light'
+                      >
+                        {name}
+                      </Badge>
                     ))}
                   </div>
-                </div>
-              ))}
-            </div>
-          </section>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
-          <section className='tb:flex tb:flex-col tb:gap-y-16'>
-            <h2 className='tb:text-h24 tb:text-text-primary'>{t.agentsMcp.toolsTitle}</h2>
-            <div className='tb:flex tb:flex-col tb:gap-y-24'>
-              {groups.map(({ id, tools }) => (
-                <div
-                  key={id}
-                  className='tb:flex tb:flex-col tb:gap-y-8'
-                >
-                  <h3 className='tb:text-tm16 tb:text-text-primary'>{t.agentsMcp.groups[id]}</h3>
-                  <dl className='tb:border-secondary-200 tb:divide-secondary-200 tb:divide-y tb:overflow-hidden tb:rounded-16 tb:border'>
-                    {tools.map((name) => (
-                      <div
-                        key={name}
-                        className='tb:desktop:grid-cols-[240px_minmax(0,1fr)] tb:desktop:items-center tb:grid tb:grid-cols-1 tb:gap-x-16 tb:gap-y-8 tb:px-16 tb:py-12'
-                      >
-                        <dt>
-                          <Badge
-                            size='s'
-                            color='secondary'
-                            theme='light'
-                          >
-                            {name}
-                          </Badge>
-                        </dt>
-                        <dd className='tb:text-t16 tb:text-text-primary'>
-                          {t.agentsMcp.tools[name]}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
+      {model.preview && (
+        <section
+          id='tasks'
+          className='tb:flex tb:scroll-mt-(--tb-top) tb:flex-col tb:gap-y-16'
+        >
+          <h2 className='tb:text-h24 tb:text-text-primary'>{t.agentsMcp.tasksTitle}</h2>
+          <div className='tb:border-secondary-200 tb:divide-secondary-200 tb:divide-y tb:rounded-16 tb:border'>
+            {Object.entries(t.agentsMcp.tasks).map(([id, { title, prompt }]) => (
+              <details
+                key={id}
+                className='tb:group tb:wrap-anywhere'
+              >
+                <summary className='tb:text-tm16 tb:text-text-primary tb:flex tb:cursor-pointer tb:list-none tb:items-center tb:justify-between tb:gap-12 tb:px-16 tb:py-12'>
+                  {title}
+                  <ChevronDownIcon className='tb:text-text-secondary tb:size-16 tb:shrink-0 tb:group-open:rotate-180' />
+                </summary>
+                <div className='tb:mx-16 tb:mb-16'>
+                  <Snippet
+                    value={prompt}
+                    labels={labels}
+                  />
                 </div>
-              ))}
-            </div>
-          </section>
+              </details>
+            ))}
+          </div>
+        </section>
+      )}
 
-          {examples.length > 0 && (
-            <section className='tb:flex tb:flex-col tb:gap-y-16'>
-              <h2 className='tb:text-h24 tb:text-text-primary'>{t.agentsMcp.examplesTitle}</h2>
-              <ul className='tb:lg-min:grid-cols-2 tb:grid tb:grid-cols-1 tb:gap-16'>
-                {examples.map(({ id, tools }) => (
-                  <li
-                    key={id}
-                    className='tb:border-secondary-200 tb:flex tb:flex-col tb:gap-y-12 tb:rounded-16 tb:border tb:p-20'
-                  >
-                    <h3 className='tb:text-tm16 tb:text-text-primary'>
-                      {t.agentsMcp.examples[id].title}
-                    </h3>
-                    <p className='tb:bg-secondary-50 tb:text-t16 tb:text-text-primary tb:rounded-12 tb:px-16 tb:py-12'>
-                      {t.agentsMcp.examples[id].prompt}
-                    </p>
-                    <div className='tb:flex tb:flex-wrap tb:gap-8'>
-                      {tools.map((name) => (
+      {mcpOn && (
+        <section className='tb:flex tb:flex-col tb:gap-y-16'>
+          <h2 className='tb:text-h24 tb:text-text-primary'>{t.agentsMcp.toolsTitle}</h2>
+          <div className='tb:flex tb:flex-col tb:gap-y-24'>
+            {groups.map(({ id, tools }) => (
+              <div
+                key={id}
+                className='tb:flex tb:flex-col tb:gap-y-8'
+              >
+                <h3 className='tb:text-tm16 tb:text-text-primary'>{t.agentsMcp.groups[id]}</h3>
+                <dl className='tb:border-secondary-200 tb:divide-secondary-200 tb:divide-y tb:overflow-hidden tb:rounded-16 tb:border'>
+                  {tools.map((name) => (
+                    <div
+                      key={name}
+                      className='tb:desktop:grid-cols-[240px_minmax(0,1fr)] tb:desktop:items-center tb:grid tb:grid-cols-1 tb:gap-x-16 tb:gap-y-8 tb:px-16 tb:py-12'
+                    >
+                      <dt>
                         <Badge
-                          key={name}
                           size='s'
                           color='secondary'
                           theme='light'
                         >
                           {name}
                         </Badge>
-                      ))}
+                      </dt>
+                      <dd className='tb:text-t16 tb:text-text-primary'>
+                        {t.agentsMcp.tools[name]}
+                      </dd>
                     </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </>
+                  ))}
+                </dl>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

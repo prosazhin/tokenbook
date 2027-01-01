@@ -115,6 +115,7 @@ it('compares valid CSS dimensions with signs, exponents and mixed case units', (
 });
 for (const [name, args, expected] of [
   ['find_tokens', { query: 'p-gap' }, { value: '14px' }],
+  ['find_tokens', { query: '0.25rem' }, { id: 'space.gap', value: '4px' }],
   ['list_tokens', { section: 'two' }, { items: [{ section: 'two' }, { section: 'two' }] }],
   ['list_tokens', { offset: 0.9, limit: 1.9 }, { offset: 0, items: [{ id: 'space.gap' }] }],
   ['list_rules', { section: 'two' }, [{ key: 'index' }, { key: 'space' }]],

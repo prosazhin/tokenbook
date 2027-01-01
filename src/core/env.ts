@@ -20,12 +20,20 @@ export function parseEnvFile(text: string): Record<string, string> {
 
 /** Окружение процесса и `.env.local`, `.env` рядом с конфигом (первое главнее): ключ не нужно экспортировать в оболочку. */
 export async function environment(rootDir: string, env: Env = process.env): Promise<Env> {
-  const files = await Promise.all(
+  const files: Env[] = await Promise.all(
     ['.env', '.env.local'].map((name) =>
       readFile(join(rootDir, name), 'utf8')
         .then(parseEnvFile)
         .catch(() => ({}))
     )
   );
-  return { ...files[0], ...files[1], ...env };
+  const result = { ...files[0], ...files[1], ...env };
+  // Адрес из одного источника не должен получить ключ из другого.
+  const ai = [env, files[1], files[0]].find((layer) => layer.AI_API_KEY || layer.AI_BASE_URL);
+  if (ai) {
+    // При раздельной настройке ключа и адреса не отправляем ключ и на сервер по умолчанию.
+    result.AI_API_KEY = !ai.AI_BASE_URL && result.AI_BASE_URL ? undefined : ai.AI_API_KEY;
+    result.AI_BASE_URL = ai.AI_BASE_URL;
+  }
+  return result;
 }

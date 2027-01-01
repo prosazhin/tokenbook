@@ -318,6 +318,47 @@ describe('onboarding', () => {
     ]);
   });
 
+  it('counts token nodes across files without descending into values or metadata', async () => {
+    const gap = { value: 8, unit: 'px' };
+    const dir = await fixture({
+      'design/one.json': { gap: { $type: 'dimension', $value: gap } },
+      'design/two.json': { ratio: { $type: 'number', $value: 2 } },
+      'design/broken.json': '{"invalid":{"$value":123}',
+      'composite/font.json': {
+        body: {
+          $type: 'typography',
+          $value: {
+            fontFamily: 'Test',
+            fontSize: gap,
+            fontWeight: 400,
+            letterSpacing: gap,
+            lineHeight: 1.5,
+          },
+        },
+        $extensions: { custom: { $value: 42 } },
+      },
+      'other/data.json': { field: { value: 1 }, info: { type: 'number' } },
+      'other/list.json': [{ $value: 123 }],
+      'other/too-big.json': JSON.stringify({ a: { $value: 'x'.repeat(2_000_000) } }),
+    });
+    assert.deepEqual(await detectTokenFiles(dir), [
+      { pattern: 'design/*.json', files: 2, tokens: 2 },
+      { pattern: 'composite/*.json', files: 1, tokens: 1 },
+    ]);
+  });
+
+  it('detects Style Dictionary tokens regardless of field order and inherited type', async () => {
+    const { dir, config } = await initialized({
+      'design/sizes.json': { gap: { type: 'dimension', value: '8px' } },
+      'design/group.json': { space: { type: 'dimension', sm: { value: '4px' } } },
+      'design/count.json': { count: { comment: 'Total', value: 2, type: 'number' } },
+    });
+    assert.deepEqual(await detectTokenFiles(dir), [
+      { pattern: 'design/*.json', files: 3, tokens: 3 },
+    ]);
+    assert.equal((await connectExistingTokens(config, ['design/*.json'])).tokens, 3);
+  });
+
   it('switches to the own tokens and removes the starter set', async () => {
     const { dir, config } = await initialized({
       'design/tokens.json': {

@@ -16,3 +16,20 @@ export const insideRoot = (rootDir: string, path: string) => {
   }
   return file;
 };
+
+export function isLocalPreview(page: { title: string; url: string }) {
+  if (
+    typeof page?.title !== 'string' ||
+    !page.title.trim() ||
+    typeof page.url !== 'string' ||
+    !URL.canParse(page.url)
+  )
+    return false;
+  const url = new URL(page.url);
+  return (
+    ['http:', 'https:'].includes(url.protocol) &&
+    !url.username &&
+    !url.password &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  );
+}

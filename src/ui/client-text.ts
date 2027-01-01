@@ -9,6 +9,7 @@ import { getMessages, type Messages } from '../i18n.ts';
 const SITE_KEYS = [
   'close',
   'copied',
+  'copyFailed',
   'copy',
   'dark',
   'deprecated',
@@ -27,6 +28,7 @@ const SITE_KEYS = [
   'nowDeprecated',
   'openToken',
   'cardLoading',
+  'cardUnavailable',
   'cardLoadError',
   'cardRetry',
   'cardOutdated',
