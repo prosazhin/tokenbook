@@ -15,9 +15,9 @@ const es: HelpMessages = {
           id: 'run',
           title: 'Primer inicio',
           steps: [
-            'Instala el paquete en el proyecto con `npm install tokenbook next react@19 react-dom@19`.',
-            'Si aún no existe `tokenbook.config.json`, ejecuta `npx tokenbook init`. Abre la URL que aparece en el terminal y elige el idioma y el origen de los tokens. Añade `--terminal` para responder en el terminal.',
-            'Si ya tienes una configuración, ejecuta `npx tokenbook dev` y abre la URL que muestra el terminal. La dirección predeterminada es `http://localhost:3000`.',
+            'Ejecuta `npm install --prefix .tokenbook tokenbook` para mantener las dependencias de tu aplicación. En los comandos siguientes, sustituye `npx tokenbook` por `npx --prefix .tokenbook tokenbook`.',
+            'Si aún no existe `tokenbook.config.json`, ejecuta `npx --prefix .tokenbook tokenbook init`. Abre la URL que aparece en el terminal y elige el idioma y el origen de los tokens. Añade `--terminal` para responder en el terminal.',
+            'Si ya tienes una configuración, ejecuta `npx --prefix .tokenbook tokenbook dev` y abre la URL que muestra el terminal. La dirección predeterminada es `http://localhost:3000`.',
           ],
         },
         {
@@ -25,7 +25,7 @@ const es: HelpMessages = {
           title: 'Elegir el origen de los tokens',
           list: [
             'En «Conjunto inicial», introduce un color hexadecimal y elige si quieres un tema oscuro. Si aparece «Crear conjunto», pulsa el botón.',
-            'En «Archivos del proyecto», selecciona los archivos encontrados o escribe una ruta como `design/*.json`. Pulsa «Conectar». Tokenbook elimina los archivos del conjunto inicial que no hayas modificado.',
+            'En «Archivos del proyecto», selecciona los archivos encontrados o escribe una ruta como `design/*.json`. Elige los temas de `design/themes/` que quieras incluir. Pulsa «Conectar». Tokenbook elimina los archivos del conjunto inicial que no hayas modificado.',
             'En «Figma o Tokens Studio», revisa la lista y pulsa «Escribir archivos». Si los guardaste por separado, conéctalos en «Archivos del proyecto».',
             'En «Estilos en el código», indica las carpetas y pulsa «Buscar valores». Revisa la lista y pulsa «Crear tokens» para guardar los valores en `tokens/extracted.json`.',
           ],

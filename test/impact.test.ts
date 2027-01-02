@@ -384,6 +384,68 @@ it('reads the CLI impact through a cold local MCP server and rejects mixed revis
   assert.match(off.stderr, /switched off/);
 });
 
+it('flags advisory contrast changes and empty scans without failing the PR', async () => {
+  const from = await fixture(project('#000000'));
+  const to = await fixture({
+    ...project('#888888'),
+    'src/Button.css': 'a{color:var(--theme-button-bg)}',
+  });
+  const md = cli('diff', '--impact', '--fail-on-new-warnings', '--from', from, '--to', to);
+  assert.equal(md.status, 0, md.stderr);
+  assert.match(md.stdout, /New warnings: 0\n- New contrast advisories: 1/);
+  assert.match(md.stdout, /usagePrefixes/);
+  const control = cli('diff', '--impact', '--from', from, '--to', from);
+  assert.equal(control.status, 0, control.stderr);
+  assert.doesNotMatch(control.stdout, /usagePrefixes|New contrast advisories/);
+});
+
+it('distinguishes an empty scan from a scan with no matching references', async () => {
+  const from = await fixture(project('#000000'));
+  const to = await fixture({
+    ...project('#888888'),
+    'tokenbook.config.json': { ...config, usage: ['src/generated.css'] },
+  });
+  const md = cli('diff', '--impact', '--from', from, '--to', to);
+  assert.equal(md.status, 0, md.stderr);
+  assert.match(md.stdout, /No files scanned/);
+  assert.doesNotMatch(md.stdout, /usagePrefixes|No references in scanned files/);
+});
+
+it('preserves spaces and backticks in distinct CSS paths in Markdown', async () => {
+  const from = await fixture(project('#6366f1'));
+  const to = await fixture({
+    ...project('#8b5cf6'),
+    'src/a b.css': 'a{color:var(--button-bg)}',
+    'src/a`b.css': 'b{color:var(--button-bg)}',
+  });
+  const md = cli('diff', '--impact', '--from', from, '--to', to);
+  assert.equal(md.status, 0, md.stderr);
+  assert.equal(md.stdout.split('\n').filter((line) => line.includes(' uses ')).length, 3);
+  assert.ok(md.stdout.includes('`src/a b.css:1`'));
+  assert.ok(md.stdout.includes('`` src/a`b.css:1 ``'));
+  assert.doesNotMatch(md.stdout, /× 2/);
+});
+
+it('counts repeated CSS references on one line in Markdown and keeps every JSON location', async () => {
+  const from = await fixture(project('#6366f1'));
+  const to = await fixture({
+    ...project('#8b5cf6'),
+    'src/Button.css':
+      'a{color:var(--button-bg)}b{color:var(--button-bg)}\nc{color:var(--button-bg)}',
+  });
+  const args = ['--from', from, '--to', to];
+  assert.equal(impact(...args).usage.locations.length, 3);
+  const md = cli('diff', '--impact', ...args);
+  assert.equal(md.status, 0, md.stderr);
+  assert.deepEqual(
+    md.stdout.split('\n').filter((line) => line.includes(' uses ')),
+    [
+      '- `button.bg` uses `--button-bg` in `src/Button.css:1` × 2',
+      '- `button.bg` uses `--button-bg` in `src/Button.css:2`',
+    ]
+  );
+});
+
 it('compares three clean PR checkouts with their merge base in JSON and Markdown', async () => {
   const dir = await fixture(project('#6366f1'));
   const git = (...args: string[]) =>

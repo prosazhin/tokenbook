@@ -359,6 +359,169 @@ describe('onboarding', () => {
     assert.equal((await connectExistingTokens(config, ['design/*.json'])).tokens, 3);
   });
 
+  it('connects selected theme files separately, with light first, and removes only generated rules', async () => {
+    const files = initFiles({ title: 'Demo', locale: 'ru', tokens: 'starter' });
+    const dir = await fixture({
+      ...files,
+      'tokens/brand.json': { brand: { $type: 'number', $value: 1 } },
+      'tokens/themes/light.json': { action: { $type: 'number', $value: '{brand}' } },
+      'tokens/themes/dark.json': { action: { $type: 'number', $value: 2 } },
+      'rules/brand.md': 'My rule',
+    });
+    const config = join(dir, 'tokenbook.config.json');
+    await startOnboarding(dir, Object.keys(files), files);
+    const source = ['tokens/*.json'];
+    const light = 'tokens/themes/light.json';
+    const dark = 'tokens/themes/dark.json';
+    assert.deepEqual(await detectTokenFiles(dir), [
+      {
+        pattern: source[0],
+        files: 1,
+        tokens: 1,
+        themes: [
+          { name: 'light', file: light },
+          { name: 'dark', file: dark },
+        ],
+      },
+    ]);
+    await assert.rejects(
+      connectExistingTokens(config, source, dir, ['../dark.json']),
+      /Theme files changed/
+    );
+    assert.equal(readFileSync(join(dir, 'rules/index.md'), 'utf8'), files['rules/index.md']);
+    assert.deepEqual(await connectExistingTokens(config, source, dir, [dark, light]), {
+      tokens: 2,
+    });
+    assert.deepEqual((await loadTokenbook(config)).modes, ['light', 'dark']);
+    assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')).themes, {
+      light: [light],
+      dark: [dark],
+    });
+    assert.equal(existsSync(join(dir, 'rules/index.md')), false);
+    assert.equal(readFileSync(join(dir, 'rules/brand.md'), 'utf8'), 'My rule');
+    await connectExistingTokens(config, source, dir, [light]);
+    assert.deepEqual((await loadTokenbook(config)).modes, ['light']);
+    await connectExistingTokens(config, source, dir, []);
+    assert.equal(JSON.parse(readFileSync(config, 'utf8')).themes, undefined);
+    assert.ok(existsSync(join(dir, dark)));
+  });
+
+  it('protects manual theme names when a theme is deselected', async () => {
+    const light = 'design/themes/light.json';
+    const dark = 'design/themes/dark.json';
+    const { dir, config } = await initialized({
+      'design/base.json': { n: { $type: 'number', $value: 1 } },
+      [light]: {},
+      [dark]: { n: { $type: 'number', $value: 2 } },
+    });
+    await connectExistingTokens(config, ['design/*.json'], dir, [light, dark]);
+    const raw = JSON.parse(await fs.readFile(config, 'utf8'));
+    raw.themes = { day: [light], night: [dark] };
+    await fs.writeFile(config, JSON.stringify(raw));
+    const marker = join(dir, '.tokenbook/onboarding.json');
+    const before = await fs.readFile(marker);
+    await assert.rejects(
+      connectExistingTokens(config, ['design/*.json'], dir, [light]),
+      /Themes are already configured/
+    );
+    assert.equal(await fs.readFile(config, 'utf8'), JSON.stringify(raw));
+    assert.deepEqual(await fs.readFile(marker), before);
+  });
+
+  it('protects themes added by hand before replacing the starter set', async () => {
+    const { dir, config } = await initialized({
+      'design/base.json': { n: { $type: 'number', $value: 1 } },
+      'design/themes/light.json': {},
+    });
+    const raw = JSON.parse(await fs.readFile(config, 'utf8'));
+    raw.themes = { day: ['design/themes/light.json'] };
+    await fs.writeFile(config, JSON.stringify(raw));
+    await assert.rejects(
+      connectExistingTokens(config, ['design/*.json'], dir, []),
+      /Themes are already configured/
+    );
+    assert.equal(await fs.readFile(config, 'utf8'), JSON.stringify(raw));
+    assert.ok(existsSync(join(dir, 'tokens/base.json')));
+  });
+
+  it('keeps light first and reconnects numeric themes in model order', async () => {
+    const { dir, config } = await initialized({
+      'design/base.json': { n: { $type: 'number', $value: 1 } },
+      'design/themes/light.json': {},
+      'design/themes/2025.json': { n: { $type: 'number', $value: 2 } },
+      'design/themes/3.json': {},
+      'design/themes/dark.json': {},
+    });
+    await createStarterTokens(config, { color: '#2563eb', dark: true, locale: 'en' });
+    const [base] = await detectTokenFiles(dir);
+    assert.ok(base.themes);
+    const files = base.themes.map(({ file }) => file);
+    assert.deepEqual(
+      base.themes.map(({ name }) => name),
+      ['light', '3', '2025', 'dark']
+    );
+    await connectExistingTokens(config, [base.pattern], dir, files);
+    assert.deepEqual((await loadTokenbook(config)).modes, ['light', '3', '2025', 'dark']);
+    await connectExistingTokens(config, [base.pattern], dir, files);
+    assert.deepEqual((await readOnboarding(dir)).themeFiles, files);
+  });
+
+  it('keeps a folder visible when an empty theme accompanies an unsupported file name', async () => {
+    const { dir } = await initialized({
+      'design/base.json': { n: { $type: 'number', $value: 1 } },
+      'design/themes/light.json': {},
+      'design/themes/dark.high.json': { n: { $type: 'number', $value: 2 } },
+    });
+    const found = await detectTokenFiles(dir);
+    assert.deepEqual(found.find(({ pattern }) => pattern === 'design/*.json')?.themes, [
+      { name: 'light', file: 'design/themes/light.json' },
+    ]);
+    assert.deepEqual(
+      found.find(({ pattern }) => pattern === 'design/themes/*.json'),
+      {
+        pattern: 'design/themes/*.json',
+        files: 1,
+        tokens: 1,
+      }
+    );
+  });
+
+  it('keeps an edited starter rule and detects an empty light override', async () => {
+    const files = initFiles({ title: 'Demo', locale: 'en', tokens: 'starter' });
+    const dir = await fixture({
+      ...files,
+      'design/base.json': { n: { $type: 'number', $value: 1 } },
+      'design/themes/light.json': {},
+      'design/themes/dark.json': { n: { $type: 'number', $value: 2 } },
+    });
+    await startOnboarding(dir, Object.keys(files), files);
+    const rule = join(dir, 'rules/index.md');
+    await fs.writeFile(rule, 'Edited');
+    const [base] = await detectTokenFiles(dir);
+    assert.deepEqual(
+      base.themes?.map(({ name }) => name),
+      ['light', 'dark']
+    );
+    await connectExistingTokens(
+      'tokenbook.config.json',
+      [base.pattern],
+      dir,
+      base.themes?.map(({ file }) => file)
+    );
+    assert.equal(readFileSync(rule, 'utf8'), 'Edited');
+  });
+
+  it('cleans up an untouched starter rule on extraction and restores it when returning to the starter', async () => {
+    const files = initFiles({ title: 'Demo', locale: 'en', tokens: 'starter' });
+    const dir = await fixture({ ...files, 'src/style.css': '.test {padding: 8px}' });
+    await startOnboarding(dir, Object.keys(files), files);
+    const config = join(dir, 'tokenbook.config.json');
+    await createExtractedTokens(config, ['src']);
+    assert.equal(existsSync(join(dir, 'rules/index.md')), false);
+    await createStarterTokens(config, { color: '#2563eb', dark: false, locale: 'en' });
+    assert.equal(readFileSync(join(dir, 'rules/index.md'), 'utf8'), files['rules/index.md']);
+  });
+
   it('switches to the own tokens and removes the starter set', async () => {
     const { dir, config } = await initialized({
       'design/tokens.json': {

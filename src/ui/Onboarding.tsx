@@ -38,6 +38,7 @@ const splitList = (value: string) =>
 
 interface OnboardingProps {
   connectedSource: 'starter' | string[];
+  connectedThemes?: string[];
   starterColor?: string;
   settings: Settings;
   figma: FigmaStatus;
@@ -67,6 +68,7 @@ const Status = ({ notice }: { notice: Notice }) =>
  */
 const Onboarding = ({
   connectedSource,
+  connectedThemes,
   starterColor,
   settings,
   figma,
@@ -106,10 +108,25 @@ const Onboarding = ({
     connected === 'starter' ? (detected[0]?.pattern ?? '') : connected.join(', ')
   );
   const patterns = splitList(paths);
+  const themes =
+    patterns.length === 1
+      ? (detected.find(({ pattern }) => pattern === patterns[0])?.themes ?? [])
+      : [];
+  const [appliedThemes, setAppliedThemes] = useState(connectedThemes ?? []);
+  const [excludedThemes, setExcludedThemes] = useState<string[]>(() =>
+    connectedThemes
+      ? themes.filter(({ file }) => !connectedThemes.includes(file)).map(({ file }) => file)
+      : []
+  );
+  const themeFiles = themes
+    .map(({ file }) => file)
+    .filter((file) => !excludedThemes.includes(file));
   const filesConnected =
     connected !== 'starter' &&
     patterns.length > 0 &&
     patterns.length === connected.length &&
+    themeFiles.length === appliedThemes.length &&
+    themeFiles.every((file, i) => file === appliedThemes[i]) &&
     patterns.every((pattern, i) => connected[i] === pattern);
   const [color, setColor] = useState(
     starterColor && HEX.test(starterColor) ? starterColor : '#2563eb'
@@ -165,9 +182,10 @@ const Onboarding = ({
   };
 
   const connectExisting = async () => {
-    const data = await request({ action: 'onboarding-source', source: patterns });
+    const data = await request({ action: 'onboarding-source', source: patterns, themeFiles });
     if (data) {
       setConnected(patterns);
+      setAppliedThemes(themeFiles);
       setExtracted(undefined);
       setTokens(Number(data.tokens));
       setNotice({ text: t.connected(Number(data.tokens)) });
@@ -185,6 +203,7 @@ const Onboarding = ({
     if (data) {
       setApplied({ color, dark });
       setConnected('starter');
+      setAppliedThemes([]);
       setExtracted(undefined);
       setTokens(Number(data.tokens));
       setNotice({ text: t.connected(Number(data.tokens)) });
@@ -203,6 +222,7 @@ const Onboarding = ({
     const data = await request({ action: 'onboarding-extract', paths: splitList(codePaths) });
     if (data) {
       setConnected([]);
+      setAppliedThemes([]);
       setFound(data.found as ExtractedTokens);
       setExtracted(JSON.stringify(data.found));
       setTokens(Number(data.tokens));
@@ -460,6 +480,27 @@ const Onboarding = ({
                       />
                     </Input>
                   </Label>
+                  {themes.length > 0 && (
+                    <LabelGroup text={all.settingsPage.themes}>
+                      <ToggleList>
+                        {themes.map(({ name, file }) => (
+                          <ToggleRow
+                            key={file}
+                            title={name}
+                            description={<span className='tb:break-all'>{file}</span>}
+                            checked={themeFiles.includes(file)}
+                            disabled={busy}
+                            onChange={(checked) => {
+                              setExcludedThemes((items) =>
+                                checked ? items.filter((item) => item !== file) : [...items, file]
+                              );
+                              setNotice(null);
+                            }}
+                          />
+                        ))}
+                      </ToggleList>
+                    </LabelGroup>
+                  )}
                   {connected === 'starter' && (
                     <p className='tb:text-t14 tb:text-text-secondary'>{t.existingReplace}</p>
                   )}

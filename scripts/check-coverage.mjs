@@ -6,6 +6,7 @@ const thresholds = {
   'browser.client': { functions: 67, branches: 65 },
   'union.cli': { functions: 84, branches: 82 },
   'union.next': { functions: 93, branches: 86 },
+  'union.ui': { branches: 90 },
   'union.all': { functions: 91, branches: 85 },
 };
 

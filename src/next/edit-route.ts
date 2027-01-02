@@ -429,7 +429,10 @@ export function createEditRoute(
                   ...(await connectExistingTokens(
                     options.config,
                     Array.isArray(body.source) ? (body.source as string[]) : [],
-                    options.cwd
+                    options.cwd,
+                    Array.isArray(body.themeFiles)
+                      ? body.themeFiles.map((file) => text(file, 'themeFiles'))
+                      : undefined
                   )),
                 });
               case 'onboarding-starter': {

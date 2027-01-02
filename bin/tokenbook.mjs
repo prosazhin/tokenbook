@@ -800,8 +800,8 @@ if (command === 'init') {
   }
 
   const ru = answers.locale === 'ru';
-  console.log(`\n${ru ? 'Готово.' : 'Done.'}`);
-  if (answers.ai) {
+  if (!inBrowser) console.log(`\n${ru ? 'Готово.' : 'Done.'}`);
+  if (answers.ai && !inBrowser) {
     console.log(
       ru
         ? 'Откройте «Контекст для ИИ», чтобы выбрать файл для помощника или подключить MCP.'
@@ -844,7 +844,11 @@ if (command === 'init') {
       await new Promise(() => {});
     }
   }
-  console.log(`\n${ru ? 'Дальше' : 'Next'}: npx tokenbook dev`);
+  const commandPrefix =
+    packageRoot === join(cwd, '.tokenbook/node_modules/tokenbook')
+      ? 'npx --prefix .tokenbook tokenbook'
+      : 'npx tokenbook';
+  console.log(`\n${ru ? 'Дальше' : 'Next'}: ${commandPrefix} dev`);
   process.exit(0);
 }
 
@@ -1167,13 +1171,14 @@ export const POST = tokenbook.editRoute.POST;
 // ─── Запуск Next.js ──────────────────────────────────────────────────────────
 
 function nextBin() {
-  for (const base of [join(cwd, 'package.json'), join(packageRoot, 'package.json')]) {
+  // При установке в .tokenbook запускаем тот же Next, который видит временное приложение.
+  for (const base of [join(workRoot, 'package.json'), join(packageRoot, 'package.json')]) {
     try {
       return createRequire(base).resolve('next/dist/bin/next');
     } catch {}
   }
   console.error(
-    '[tokenbook] Package `next` is not installed. Run: npm install next react react-dom'
+    '[tokenbook] Package `next` is missing. Run npm install --prefix .tokenbook tokenbook next react@19 react-dom@19'
   );
   process.exit(1);
 }

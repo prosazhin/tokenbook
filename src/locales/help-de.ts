@@ -15,9 +15,9 @@ const de: HelpMessages = {
           id: 'run',
           title: 'Erster Start',
           steps: [
-            'Installiere das Paket im Projekt mit `npm install tokenbook next react@19 react-dom@19`.',
-            'Fehlt `tokenbook.config.json`, führe `npx tokenbook init` aus. Öffne die URL aus dem Terminal und wähle Sprache und Token-Quelle. Mit `--terminal` beantwortest du die Fragen im Terminal.',
-            'Ist das Projekt bereits konfiguriert, starte `npx tokenbook dev`. Öffne die URL aus dem Terminal. Die Standardadresse ist `http://localhost:3000`.',
+            'Mit `npm install --prefix .tokenbook tokenbook` bleiben die Abhängigkeiten deiner App unverändert. Ersetze in den folgenden Befehlen `npx tokenbook` durch `npx --prefix .tokenbook tokenbook`.',
+            'Fehlt `tokenbook.config.json`, führe `npx --prefix .tokenbook tokenbook init` aus. Öffne die URL aus dem Terminal und wähle Sprache und Token-Quelle. Mit `--terminal` beantwortest du die Fragen im Terminal.',
+            'Ist das Projekt bereits konfiguriert, starte `npx --prefix .tokenbook tokenbook dev`. Öffne die URL aus dem Terminal. Die Standardadresse ist `http://localhost:3000`.',
           ],
         },
         {
@@ -25,7 +25,7 @@ const de: HelpMessages = {
           title: 'Token-Quelle wählen',
           list: [
             'Gib unter „Startpaket“ einen Hex-Farbwert ein und entscheide, ob du ein dunkles Theme brauchst. Klicke auf „Startpaket erstellen“, falls die Schaltfläche erscheint.',
-            'Wähle unter „Projektdateien“ die gefundenen Dateien oder gib einen Pfad wie `design/*.json` ein. Klicke auf „Verbinden“. Tokenbook entfernt unveränderte Dateien des Startpakets.',
+            'Wähle unter „Projektdateien“ die gefundenen Dateien oder gib einen Pfad wie `design/*.json` ein. Wähle die gewünschten Themes aus `design/themes/`. Klicke auf „Verbinden“. Tokenbook entfernt unveränderte Dateien des Startpakets.',
             'Prüfe unter „Figma oder Tokens Studio“ die Liste und klicke auf „Dateien schreiben“. Separat gespeicherte Dateien kannst du unter „Projektdateien“ verbinden.',
             'Gib unter „Stile im Code“ die Ordner an und klicke auf „Werte suchen“. Prüfe die Liste. „Tokens erstellen“ schreibt die Werte nach `tokens/extracted.json`.',
           ],

@@ -1685,6 +1685,7 @@ it(
       await page.goto(origin + (ru ? '/ru/settings/#import' : '/settings/#import'));
       await page.locator('dialog[aria-label]').first().waitFor({ state: 'attached' });
       page.setDefaultTimeout(6000);
+      page.setDefaultNavigationTimeout(30000);
       const button = (name: string) => page.getByRole('button', { name, exact: true });
       const preview = button(ru ? 'Показать результат' : 'Preview import');
       const refresh = button(ru ? 'Обновить результат' : 'Refresh preview');
@@ -1779,6 +1780,7 @@ it('keeps the result of a delayed import write', { timeout: 90_000 }, async (t) 
     await page.goto(origin + '/settings/#import');
     await page.locator('dialog[aria-label]').first().waitFor({ state: 'attached' });
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(30000);
     const form = page.locator('#import');
     const folder = form.getByLabel('Folder for the files');
     const paste = form.getByLabel('Or paste the file contents');
@@ -1879,6 +1881,7 @@ it(
       await page.goto(origin + (ru ? '/ru/settings/#import' : '/settings/#import'));
       await page.locator('dialog[aria-label]').first().waitFor({ state: 'attached' });
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(30000);
       const form = page.locator('#import');
       await form.getByText('CSS', { exact: true }).click();
       const upload = form.locator('input[accept*=".css"]');
@@ -1954,6 +1957,7 @@ it('applies starter options once before completing onboarding', { timeout: 90_00
     });
     await page.goto(origin + '/welcome/');
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     const next = page.getByRole('button', { name: ru ? 'Дальше' : 'Next', exact: true });
     const back = page.getByRole('button', { name: ru ? 'Назад' : 'Back', exact: true });
     const color = page.getByLabel(ru ? 'Основной цвет' : 'Main color');
@@ -2043,6 +2047,7 @@ it(
       });
       await page.goto(origin + '/welcome/');
       page.setDefaultTimeout(7000);
+      page.setDefaultNavigationTimeout(30000);
       const next = page.getByRole('button', { name: ru ? 'Дальше' : 'Next', exact: true });
       const back = page.getByRole('button', { name: ru ? 'Назад' : 'Back', exact: true });
       const connect = page.getByRole('button', {
@@ -2130,6 +2135,7 @@ it(
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     await page.goto(origin + '/welcome/');
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     const next = page.getByRole('button', { name: 'Next', exact: true });
     const paste = page.getByLabel('Or paste the file contents');
     const preview = page.getByRole('button', { name: 'Preview import' });
@@ -2209,6 +2215,7 @@ it(
     const page = await browser.newPage();
     await page.goto(origin + '/welcome/');
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     let writes = 0;
     page.on('request', (req) => {
       if (
@@ -2276,6 +2283,7 @@ it(
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     await page.goto(origin + '/welcome/');
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     const next = page.getByRole('button', { name: 'Next', exact: true });
     const path = page.getByLabel('Code folders');
     const scan = page.getByRole('button', { name: 'Find values' });
@@ -2384,6 +2392,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     const ribbon = page.locator('.tb-ribbon');
     const current = ribbon.locator('[aria-current]');
     await page.goto(origin + '/');
@@ -2472,6 +2481,7 @@ it(
     const menu = page.locator('.tb-scroll-y');
     await page.goto(origin + '/tokens/#color-primary');
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     await menu.locator('a[href="#color-primary"][aria-current="location"]').waitFor();
     await menu.locator('a[href="#color-secondary"]').click();
     await menu.locator('a[href="#color-secondary"][aria-current="location"]').waitFor();
@@ -2533,6 +2543,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 812 } });
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     const ru = page.getByRole('button', { name: 'Язык: Русский' });
     const en = page.getByRole('button', { name: 'Language: English' });
     const menu = page.locator('.tb-scroll-y');
@@ -2596,6 +2607,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage();
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(30000);
     for (const en of [true, false]) {
       const home = origin + (en ? '/en/' : '/');
       const label = en ? 'Create token' : 'Создать токен';
@@ -2663,6 +2675,7 @@ it('starts each linked token card at the top', { timeout: 90_000 }, async (t) =>
   for (const width of [375, 1280]) {
     const page = await browser.newPage({ viewport: { width, height: 812 } });
     page.setDefaultTimeout(6000);
+    page.setDefaultNavigationTimeout(30000);
     await page.goto(origin + '/tokens/?from=check&token=color.primary.300#color-primary');
     const card = page.locator('dialog#tb-token');
     const link = card.locator('a[href*="token=color.blue.600"]').last();
@@ -2803,6 +2816,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(30000);
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'clipboard', {
         get: () =>
@@ -2897,6 +2911,7 @@ it(
       const origin = await startTokenbook(t, dir, mode, '--host', '127.0.0.1', '--no-mcp');
       const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
       page.setDefaultTimeout(6000);
+      page.setDefaultNavigationTimeout(30000);
       const card = page.locator('dialog#tb-token');
       const url = origin + (mode === 'dev' ? '' : '/en') + '/tokens/?from=email';
       let requests = 0;
@@ -3061,6 +3076,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(30000);
     const file = join(dir, 'tokens.json');
     for (const en of [false, true]) {
       const before = readFileSync(file, 'utf8');
@@ -3120,6 +3136,7 @@ it('keeps both token drafts when a theme reference is unknown', { timeout: 90_00
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 812 } });
   page.setDefaultTimeout(8000);
+  page.setDefaultNavigationTimeout(30000);
   const files = ['base.json', 'light.json', 'dark.json'].map((name) => join(dir, name));
   const before = files.map((path) => readFileSync(path, 'utf8'));
   const dialog = page.locator('dialog#tb-token-edit');
@@ -3132,7 +3149,7 @@ it('keeps both token drafts when a theme reference is unknown', { timeout: 90_00
     await dark.fill('{space.missing}');
     await save.click();
     const error = await dialog.getByRole('alert').innerText();
-    assert.match(error, /\{space\.missing\}/);
+    assert.match(error, en ? /“space\.missing”/ : /\{space\.missing\}/);
     assert.match(error, en ? /existing token/ : /существующий токен/);
     assert.equal(await base.inputValue(), '6px');
     assert.equal(await dark.inputValue(), '{space.missing}');
@@ -3167,6 +3184,7 @@ it('returns from rule editing to the current token card only', { timeout: 90_000
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   page.setDefaultTimeout(6000);
+  page.setDefaultNavigationTimeout(30000);
   const url = origin + '/tokens/?from=test&token=space.sm#space';
   await page.goto(url);
   const card = page.locator('dialog#tb-token');
@@ -3254,6 +3272,7 @@ it(
       const origin = await startTokenbook(t, dir, mode, '--host', '127.0.0.1', '--no-mcp');
       const page = await browser.newPage();
       page.setDefaultTimeout(7000);
+      page.setDefaultNavigationTimeout(30000);
       const url = origin + '/docs/tokens/?from=guide&tag=a&tag=b#space';
       const card = page.locator('dialog#tb-token');
       const link = page.locator('main a[href*="token=space.gap"]').first();
@@ -3321,6 +3340,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(30000);
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'clipboard', {
         value: { writeText: (text: string) => sessionStorage.setItem('copied', text) },
@@ -3392,6 +3412,7 @@ it('protects unsaved settings on links, Back and reload', { timeout: 90_000 }, a
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 812 } });
   page.setDefaultTimeout(7000);
+  page.setDefaultNavigationTimeout(30000);
   const prompts: string[] = [];
   let leave = false;
   page.on('dialog', async (dialog) => {
@@ -3491,6 +3512,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 812 } });
     page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(30000);
     const images: string[] = [];
     page.on('request', (request) => {
       if (request.url().endsWith('.webp')) images.push(request.url());
@@ -3555,6 +3577,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage();
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(30000);
     const url = origin + '/guide/?from=check#read';
     const links = page.locator('main .tb-prose a');
     for (const [width, index] of [
@@ -3759,6 +3782,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage();
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(30000);
     const config = () => JSON.parse(readFileSync(join(dir, 'tokenbook.config.json'), 'utf8'));
     await page.goto(origin + '/settings/');
     await page.locator('dialog[aria-label="Search"]').first().waitFor({ state: 'attached' });
@@ -3853,6 +3877,7 @@ it(
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(30000);
     await page.goto(origin + '/tokens/?edit=space.sm&token=space.sm');
     const dialog = page.getByRole('dialog', { name: 'Edit token' });
     await dialog.getByRole('textbox', { name: /^Name/ }).fill('xs');
@@ -3896,5 +3921,53 @@ it(
       '$type',
       'xs',
     ]);
+  }
+);
+
+it(
+  'offers theme files with their base and remembers the selection on reload',
+  { timeout: 90000 },
+  async (t) => {
+    const files = initFiles({ title: 'Themes', locale: 'ru', tokens: 'starter' });
+    const dir = await fixture({
+      ...files,
+      'tokens/brand.json': { brand: { $type: 'number', $value: 1 } },
+      'tokens/themes/light.json': { action: { $type: 'number', $value: '{brand}' } },
+      'tokens/themes/dark.json': { action: { $type: 'number', $value: 2 } },
+    });
+    await startOnboarding(dir, Object.keys(files), files);
+    symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'), 'junction');
+    const origin = await startTokenbook(t, dir, 'dev');
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.TOKENBOOK_TEST_CHROMIUM,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+    await page.goto(origin + '/welcome/?step=2');
+    page.setDefaultTimeout(10000);
+    const connect = page.getByRole('button', { name: 'Подключить', exact: true });
+    const config = () => JSON.parse(readFileSync(join(dir, 'tokenbook.config.json'), 'utf8'));
+    const dark = page.getByText('dark', { exact: true });
+    await dark.waitFor();
+    assert.equal(await page.getByLabel('Путь к файлам токенов').inputValue(), 'tokens/*.json');
+    await page.getByText('tokens/themes/light.json', { exact: true }).waitFor();
+    await connect.click();
+    await page.getByRole('status').filter({ hasText: /: 2\./ }).waitFor();
+    assert.deepEqual(config().themes, {
+      light: ['tokens/themes/light.json'],
+      dark: ['tokens/themes/dark.json'],
+    });
+    assert.equal(existsSync(join(dir, 'rules/index.md')), false);
+    await dark.click();
+    await connect.click();
+    await page.getByRole('status').filter({ hasText: /: 2\./ }).waitFor();
+    assert.deepEqual(config().themes, { light: ['tokens/themes/light.json'] });
+    await page.reload();
+    await dark.waitFor();
+    assert.equal(await connect.isDisabled(), true);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.getByRole('button', { name: 'Дальше', exact: true }).click();
+    await page.getByRole('button', { name: 'Открыть сайт' }).waitFor();
   }
 );

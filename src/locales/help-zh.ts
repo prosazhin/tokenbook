@@ -15,9 +15,9 @@ const zh: HelpMessages = {
           id: 'run',
           title: '首次运行',
           steps: [
-            '在项目目录中运行 `npm install tokenbook next react@19 react-dom@19` 安装软件包。',
-            '如果项目中还没有 `tokenbook.config.json`，请运行 `npx tokenbook init`。打开终端显示的网址，选择语言和令牌来源。添加 `--terminal` 可在终端完成设置。',
-            '如果已有配置文件，请运行 `npx tokenbook dev` 并打开终端显示的网址。默认地址为 `http://localhost:3000`。',
+            '运行 `npm install --prefix .tokenbook tokenbook`，保留应用现有的依赖。在下列命令中，用 `npx --prefix .tokenbook tokenbook` 替换 `npx tokenbook`。',
+            '如果项目中还没有 `tokenbook.config.json`，请运行 `npx --prefix .tokenbook tokenbook init`。打开终端显示的网址，选择语言和令牌来源。添加 `--terminal` 可在终端完成设置。',
+            '如果已有配置文件，请运行 `npx --prefix .tokenbook tokenbook dev` 并打开终端显示的网址。默认地址为 `http://localhost:3000`。',
           ],
         },
         {
@@ -25,7 +25,7 @@ const zh: HelpMessages = {
           title: '选择令牌来源',
           list: [
             '在初始令牌集中输入十六进制颜色，选择是否添加深色主题。如果看到“创建令牌集”按钮，请点击该按钮。',
-            '在“项目文件”中选择找到的文件，或输入路径，例如 `design/*.json`。点击“连接”。Tokenbook 会删除初始令牌集中未修改的文件。',
+            '在“项目文件”中选择找到的文件，或输入路径，例如 `design/*.json`。选择要从 `design/themes/` 添加的主题。点击“连接”。Tokenbook 会删除初始令牌集中未修改的文件。',
             '在“Figma 或 Tokens Studio”中检查文件列表，点击“写入文件”。如果单独保存了文件，请在“项目文件”中连接。',
             '在“代码中的样式”中输入目录并点击“查找值”。检查结果后，点击“创建令牌”将值写入 `tokens/extracted.json`。',
           ],

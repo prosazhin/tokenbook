@@ -15,9 +15,9 @@ const pt: HelpMessages = {
           id: 'run',
           title: 'Primeira execução',
           steps: [
-            'Instale o pacote no projeto com `npm install tokenbook next react@19 react-dom@19`.',
-            'Se o projeto ainda não tiver `tokenbook.config.json`, execute `npx tokenbook init`. Abra a URL exibida no terminal e escolha o idioma e a origem dos tokens. Adicione `--terminal` para responder no terminal.',
-            'Se o projeto já estiver configurado, execute `npx tokenbook dev` e abra a URL exibida no terminal. O endereço padrão é `http://localhost:3000`.',
+            'Execute `npm install --prefix .tokenbook tokenbook` para manter as dependências do aplicativo. Nos comandos a seguir, substitua `npx tokenbook` por `npx --prefix .tokenbook tokenbook`.',
+            'Se o projeto ainda não tiver `tokenbook.config.json`, execute `npx --prefix .tokenbook tokenbook init`. Abra a URL exibida no terminal e escolha o idioma e a origem dos tokens. Adicione `--terminal` para responder no terminal.',
+            'Se o projeto já estiver configurado, execute `npx --prefix .tokenbook tokenbook dev` e abra a URL exibida no terminal. O endereço padrão é `http://localhost:3000`.',
           ],
         },
         {
@@ -25,7 +25,7 @@ const pt: HelpMessages = {
           title: 'Escolher a origem dos tokens',
           list: [
             'Em Conjunto inicial, digite uma cor em hexadecimal e escolha se quer incluir um tema escuro. Se o botão Criar conjunto aparecer, clique nele.',
-            'Em Arquivos do projeto, selecione os arquivos encontrados ou digite um caminho como `design/*.json`. Clique em Conectar. O Tokenbook remove os arquivos não modificados do conjunto inicial.',
+            'Em Arquivos do projeto, selecione os arquivos encontrados ou digite um caminho como `design/*.json`. Escolha os temas de `design/themes/` que deseja incluir. Clique em Conectar. O Tokenbook remove os arquivos não modificados do conjunto inicial.',
             'Em Figma ou Tokens Studio, confira a lista e clique em Gravar arquivos. Se salvou os arquivos separadamente, conecte-os em Arquivos do projeto.',
             'Em Estilos no código, informe as pastas e clique em Buscar valores. Confira a lista e clique em Criar tokens para gravar os valores em `tokens/extracted.json`.',
           ],

@@ -354,7 +354,8 @@ export function createTokenbook(options: CreateTokenbookOptions) {
     const project = edit ? await loadConfig(options.config, options.cwd) : null;
     const rootDir = project?.rootDir ?? '';
     // Первый запуск не закончен: любая страница ведёт на настройку по шагам, пока её не пройдут.
-    if (edit && !welcome && (await readOnboarding(rootDir)).pending) {
+    const onboarding = edit ? await readOnboarding(rootDir) : null;
+    if (onboarding?.pending && !welcome) {
       redirect(`${href(route, WELCOME)}`);
     }
     const usage = audit ? await getUsage(model) : null;
@@ -407,10 +408,9 @@ export function createTokenbook(options: CreateTokenbookOptions) {
         {OnboardingPage && welcome ? (
           <OnboardingPage
             connectedSource={
-              (await readOnboarding(rootDir)).created.includes('tokens/base.json')
-                ? 'starter'
-                : (project?.source ?? [])
+              onboarding?.created.includes('tokens/base.json') ? 'starter' : (project?.source ?? [])
             }
+            connectedThemes={onboarding?.themeFiles}
             starterColor={
               modelTokens(model).find(({ token }) => token.id === 'color.palette.primary.600')
                 ?.token.modes[model.modes[0]]?.css

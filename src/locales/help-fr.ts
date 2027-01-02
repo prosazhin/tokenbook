@@ -15,9 +15,9 @@ const fr: HelpMessages = {
           id: 'run',
           title: 'Premier lancement',
           steps: [
-            'Installez le paquet dans le projet avec `npm install tokenbook next react@19 react-dom@19`.',
-            'Si le projet ne contient pas encore `tokenbook.config.json`, exécutez `npx tokenbook init`. Ouvrez l’URL affichée dans le terminal et choisissez la langue et la source des tokens. Ajoutez `--terminal` pour répondre dans le terminal.',
-            'Si le projet est déjà configuré, exécutez `npx tokenbook dev` et ouvrez l’URL affichée dans le terminal. L’adresse par défaut est `http://localhost:3000`.',
+            'Exécutez `npm install --prefix .tokenbook tokenbook` pour conserver les dépendances de votre application. Dans les commandes suivantes, remplacez `npx tokenbook` par `npx --prefix .tokenbook tokenbook`.',
+            'Si le projet ne contient pas encore `tokenbook.config.json`, exécutez `npx --prefix .tokenbook tokenbook init`. Ouvrez l’URL affichée dans le terminal et choisissez la langue et la source des tokens. Ajoutez `--terminal` pour répondre dans le terminal.',
+            'Si le projet est déjà configuré, exécutez `npx --prefix .tokenbook tokenbook dev` et ouvrez l’URL affichée dans le terminal. L’adresse par défaut est `http://localhost:3000`.',
           ],
         },
         {
@@ -25,7 +25,7 @@ const fr: HelpMessages = {
           title: 'Choisir une source de tokens',
           list: [
             'Dans « Kit de démarrage », saisissez une couleur en hexadécimal et choisissez si vous souhaitez un thème sombre. Si le bouton « Créer le kit » apparaît, cliquez dessus.',
-            'Dans « Fichiers du projet », sélectionnez les fichiers trouvés ou saisissez un chemin comme `design/*.json`. Cliquez sur « Connecter ». Tokenbook supprime les fichiers non modifiés du kit de démarrage.',
+            'Dans « Fichiers du projet », sélectionnez les fichiers trouvés ou saisissez un chemin comme `design/*.json`. Choisissez les thèmes à inclure dans `design/themes/`. Cliquez sur « Connecter ». Tokenbook supprime les fichiers non modifiés du kit de démarrage.',
             'Dans « Figma ou Tokens Studio », vérifiez la liste et cliquez sur « Écrire les fichiers ». Si vous les avez enregistrés séparément, connectez-les dans « Fichiers du projet ».',
             'Dans « Styles dans le code », indiquez les dossiers et cliquez sur « Rechercher les valeurs ». Vérifiez la liste et cliquez sur « Créer les tokens » pour enregistrer les valeurs dans `tokens/extracted.json`.',
           ],

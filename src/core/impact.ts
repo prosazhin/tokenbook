@@ -143,7 +143,18 @@ export function formatImpactMarkdown(
   report: Impact & { git?: { base: string; head: string | null; dirty: boolean | null } }
 ) {
   const { summary, changes, usage, audit } = report;
-  const code = (text: string) => '`' + text.replace(/[`\r\n]/g, ' ').replaceAll('|', '\\|') + '`';
+  const code = (text: string) => {
+    const value = text.replace(/[\r\n]/g, ' ').replaceAll('|', '\\|');
+    if (!value.includes('`')) return '`' + value + '`';
+    const fence = '`'.repeat(1 + (value.match(/`/g)?.length ?? 0));
+    return fence + ' ' + value + ' ' + fence;
+  };
+  const contrastNotes = audit.findings.filter(
+    (item) =>
+      item.status === 'new' &&
+      item.after?.level === 'info' &&
+      (item.check === 'text' || item.check === 'nonText')
+  );
   const lines = [
     '# Token impact',
     '',
@@ -151,6 +162,16 @@ export function formatImpactMarkdown(
     `- Token/theme pairs: ${summary.pairs}`,
     `- Files with references: ${summary.files}`,
     `- New warnings: ${summary.newWarnings}`,
+    ...(contrastNotes.length
+      ? [`- New contrast advisories: ${contrastNotes.length} (see Token audit)`]
+      : []),
+    ...(summary.tokens && usage.status === 'complete' && !usage.locations.length
+      ? [
+          usage.scanned
+            ? '- No references found. If you expected matches, check `usage` and `usagePrefixes`.'
+            : '- No files scanned. Check the paths in `usage` and the file extensions.',
+        ]
+      : []),
     '',
     ...(report.git
       ? [
@@ -219,17 +240,17 @@ export function formatImpactMarkdown(
     ''
   );
   for (const path of usage.unavailable) lines.push('- Unavailable ' + code(path));
-  if (usage.status !== 'skipped' && !usage.locations.length)
-    lines.push('No references in scanned files.');
-  for (const item of usage.locations)
+  if (usage.scanned && !usage.locations.length) lines.push('No references in scanned files.');
+  const references = Map.groupBy(usage.locations, ({ id, variable, file, line }) =>
+    JSON.stringify([id, variable, file, line])
+  );
+  for (const group of references.values()) {
+    const { id, variable, file, line } = group[0];
     lines.push(
-      '- ' +
-        code(item.id) +
-        ' uses ' +
-        code(item.variable) +
-        ' in ' +
-        code(item.file + ':' + item.line)
+      `- ${code(id)} uses ${code(variable)} in ${code(file + ':' + line)}` +
+        (group.length > 1 ? ' × ' + group.length : '')
     );
+  }
   if (usage.literals.length) lines.push('', '### Matching literals (no proven dependency)', '');
   for (const item of usage.literals)
     lines.push('- ' + code(item.value) + ' in ' + code(item.file + ':' + item.line));

@@ -3,13 +3,13 @@
 // выбор источника токенов, стартовый набор и токены, собранные из кода.
 
 import { lstat, readFile, readdir, rmdir, stat } from 'node:fs/promises';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { glob, convertPathToPattern } from 'tinyglobby';
 import { initFiles } from './init.ts';
 import { formatJson } from './json-edit.ts';
 import { isObject, type Json } from './json.ts';
 import { buildModel } from './load.ts';
-import { loadConfig } from './token-sources.ts';
+import { loadConfig, themeEntries } from './token-sources.ts';
 import { colorFromHex, hasDollarValue, isLegacyToken } from './normalize.ts';
 import {
   commitProjectFiles,
@@ -35,6 +35,8 @@ export interface OnboardingState {
   /** Файлы, которые создал `init` (стартовый набор): при выборе своих токенов они убираются. */
   created: string[];
   fingerprints?: Record<string, string>;
+  /** Выбранные в мастере файлы тем, включая явный отказ от найденных тем. */
+  themeFiles?: string[];
 }
 
 export async function readOnboarding(
@@ -52,6 +54,10 @@ export async function readOnboarding(
     return {
       pending: true,
       created,
+      ...(Array.isArray(json.themeFiles) &&
+      json.themeFiles.every((path) => typeof path === 'string')
+        ? { themeFiles: json.themeFiles }
+        : {}),
       ...(includeFingerprints ? { fingerprints: json.fingerprints } : {}),
     };
   } catch {
@@ -69,7 +75,11 @@ export async function startOnboarding(
       (
         await Promise.all(
           created
-            .filter((path) => path.startsWith('tokens/'))
+            .filter(
+              (path) =>
+                path.startsWith('tokens/') ||
+                (path === 'rules/index.md' && generated?.[path] !== undefined)
+            )
             .map(async (path) => {
               const change = await planProjectChange(
                 join(rootDir, insideRoot(rootDir, path)),
@@ -120,6 +130,8 @@ export interface DetectedTokens {
   pattern: string;
   files: number;
   tokens: number;
+  /** Файлы в соседней папке themes, отдельно от базовых токенов. */
+  themes?: { name: string; file: string }[];
 }
 
 /** В произвольном JSON одного поля value недостаточно для распознавания Style Dictionary. */
@@ -151,6 +163,8 @@ export async function detectTokenFiles(rootDir: string): Promise<DetectedTokens[
     0,
     MAX_JSON_FILES
   );
+  const themes = new Map<string, NonNullable<DetectedTokens['themes']>>();
+  const mixedThemeFolders = new Set<string>();
   const byFolder = new Map<string, { files: number; tokens: number }>();
   for (const file of files) {
     const path = resolve(rootDir, file);
@@ -165,18 +179,51 @@ export async function detectTokenFiles(rootDir: string): Promise<DetectedTokens[
       const tree: unknown = JSON.parse(text);
       if (!isObject(tree)) continue;
       const count = hasDollarValue(tree) ? countTokens(tree) : countLegacyTokens(tree);
-      if (!count) continue;
       const folder = dirname(file);
+      const name = basename(file, '.json');
+      if (
+        basename(folder) === 'themes' &&
+        (count || !Object.keys(tree).length) &&
+        /^[\p{L}\p{N}_-]+$/u.test(name) &&
+        name !== '__proto__'
+      ) {
+        const parent = dirname(folder);
+        const list = themes.get(parent) ?? [];
+        list.push({ name, file });
+        themes.set(parent, list);
+      } else if (count && basename(folder) === 'themes') {
+        mixedThemeFolders.add(folder);
+      }
+      if (!count) continue;
       const entry = byFolder.get(folder) ?? { files: 0, tokens: 0 };
       byFolder.set(folder, { files: entry.files + 1, tokens: entry.tokens + count });
     } catch {
       // Не читается или не JSON: это не токены.
     }
   }
+  for (const [folder, list] of themes) {
+    if (!byFolder.has(folder)) continue;
+    // Светлая тема идёт первой независимо от порядка обхода файлов.
+    list.sort(
+      (a, b) =>
+        Number(b.name === 'light') - Number(a.name === 'light') || a.name.localeCompare(b.name)
+    );
+    const nested = folder === '.' ? 'themes' : folder + '/themes';
+    if (!mixedThemeFolders.has(nested)) byFolder.delete(nested);
+    // Порядок числовых имён должен совпадать с порядком после записи в конфиг.
+    const entries = themeEntries({
+      themes: Object.fromEntries(list.map(({ name, file }) => [name, [file]])),
+    });
+    themes.set(
+      folder,
+      entries.map(([name, [file]]) => ({ name, file }))
+    );
+  }
   return [...byFolder]
     .map(([folder, entry]) => ({
       pattern: folder === '.' ? '*.json' : `${folder}/*.json`,
       ...entry,
+      ...(themes.has(folder) ? { themes: themes.get(folder) } : {}),
     }))
     .sort((a, b) => b.tokens - a.tokens)
     .slice(0, 8);
@@ -232,7 +279,7 @@ async function saveOnboardingFiles(
     changes.push(
       await planProjectChange(
         join(rootDir, MARK),
-        `${JSON.stringify({ created: [...created], fingerprints }, null, 2)}\n`
+        `${JSON.stringify({ created: [...created], fingerprints, themeFiles: state.themeFiles }, null, 2)}\n`
       )
     );
   }
@@ -265,7 +312,8 @@ async function saveOnboardingFiles(
 export async function connectExistingTokens(
   source: string | TokenbookConfig,
   patterns: string[],
-  cwd?: string
+  cwd?: string,
+  themeFiles?: string[]
 ): Promise<{ tokens: number }> {
   const file = configFile(source, cwd);
   const rootDir = dirname(file);
@@ -277,11 +325,38 @@ export async function connectExistingTokens(
     const state = await readOnboarding(rootDir, true);
     const starter = state.created.some((item) => item.startsWith('tokens/'));
     const next: Json = { ...raw, source: clean };
+    if (starter || (themeFiles !== undefined && (themeFiles.length || state.themeFiles?.length))) {
+      // Сверяем и имена, и группировку файлов до удаления стартовых настроек.
+      const previous = starter
+        ? state.created.filter((path) => path.startsWith('tokens/themes/'))
+        : (state.themeFiles ?? []);
+      const expected = Object.fromEntries(
+        previous.map((path) => [basename(path, '.json'), [path]])
+      );
+      if (JSON.stringify(raw.themes ?? {}) !== JSON.stringify(expected))
+        throw new Error('Themes are already configured. Review them in Settings.');
+    }
     if (starter) {
       // Темы и пары контраста принадлежали стартовому набору: к чужим токенам они не подходят.
       delete next.themes;
       delete next.themeSurface;
       delete next.contrast;
+    }
+    if (themeFiles !== undefined) {
+      const selected = new Set(themeFiles);
+      const candidates =
+        selected.size && clean.length === 1
+          ? (await detectTokenFiles(rootDir)).find(({ pattern }) => pattern === clean[0])?.themes
+          : [];
+      const themes = candidates?.filter(({ file }) => selected.has(file)) ?? [];
+      if (themes.length !== selected.size)
+        throw new Error('Theme files changed. Check the selection.');
+      if (themes.length || state.themeFiles?.length) {
+        if (themes.length) {
+          next.themes = Object.fromEntries(themes.map(({ name, file }) => [name, [file]]));
+        } else delete next.themes;
+      }
+      state.themeFiles = themes.map(({ file }) => file);
     }
     const matches = await glob(clean, { cwd: rootDir });
     const disposable = await Promise.all(
@@ -298,7 +373,10 @@ export async function connectExistingTokens(
     }
     const plan = new Map(
       state.created
-        .filter((path) => path.startsWith('tokens/') && !clean.includes(path))
+        .filter(
+          (path) =>
+            path === 'rules/index.md' || (path.startsWith('tokens/') && !clean.includes(path))
+        )
         .map((path) => [join(rootDir, path), null])
     );
     return { tokens: await saveOnboardingFiles(snapshot, next, plan, state) };
@@ -336,6 +414,7 @@ export async function createStarterTokens(
     }
     // Поверх пишем только файлы, которые создал `init`: свой `tokens/base.json` стартовым набором не затираем.
     const state = await readOnboarding(rootDir, true);
+    delete state.themeFiles;
     const paths = Object.keys(files).filter((path) => path.startsWith('tokens/'));
     for (const path of paths) {
       const exists = await lstat(join(rootDir, path)).catch((error: NodeJS.ErrnoException) => {
@@ -354,6 +433,14 @@ export async function createStarterTokens(
       }
     }
     for (const path of paths) plan.set(join(rootDir, path), files[path]);
+    const rule = join(rootDir, 'rules/index.md');
+    if (
+      state.pending &&
+      !(await lstat(rule).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      }))
+    )
+      plan.set(rule, files['rules/index.md']);
     const tokens = await saveOnboardingFiles(snapshot, next, plan, state);
     if (!options.dark) await rmdir(join(rootDir, 'tokens', 'themes')).catch(() => {});
     return { tokens };
@@ -505,9 +592,10 @@ export async function createExtractedTokens(
     const raw = JSON.parse(snapshot.before) as Json;
     const next: Json = { ...raw, source: ['tokens/*.json'] };
     for (const key of ['themes', 'themeSurface', 'contrast']) delete next[key];
+    delete state.themeFiles;
     const plan = new Map<string, string | null>(
       state.created
-        .filter((path) => path.startsWith('tokens/'))
+        .filter((path) => path.startsWith('tokens/') || path === 'rules/index.md')
         .map((path) => [join(rootDir, path), null])
     );
     plan.set(join(rootDir, 'tokens', 'extracted.json'), formatJson(tree, { expand: true }) + '\n');

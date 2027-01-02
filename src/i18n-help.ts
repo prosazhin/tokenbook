@@ -51,9 +51,9 @@ const builtIn = {
             id: 'run',
             title: 'Первый запуск',
             steps: [
-              'Установите пакет в папке проекта командой `npm install tokenbook next react@19 react-dom@19`.',
-              'Если в проекте ещё нет `tokenbook.config.json`, запустите `npx tokenbook init`. Откройте адрес из терминала и выберите язык и источник токенов. Для настройки в терминале добавьте `--terminal`.',
-              'Если конфиг уже есть, выполните `npx tokenbook dev`. Откройте адрес из терминала. По умолчанию это `http://localhost:3000`.',
+              'Чтобы сохранить зависимости приложения, выполните `npm install --prefix .tokenbook tokenbook`. В командах ниже заменяйте `npx tokenbook` на `npx --prefix .tokenbook tokenbook`.',
+              'Если в проекте ещё нет `tokenbook.config.json`, запустите `npx --prefix .tokenbook tokenbook init`. Откройте адрес из терминала и выберите язык и источник токенов. Для настройки в терминале добавьте `--terminal`.',
+              'Если конфиг уже есть, выполните `npx --prefix .tokenbook tokenbook dev`. Откройте адрес из терминала. По умолчанию это `http://localhost:3000`.',
             ],
           },
           {
@@ -61,7 +61,7 @@ const builtIn = {
             title: 'Как выбрать источник токенов',
             list: [
               'Выберите «Стартовый набор». Укажите цвет в HEX и решите, нужна ли тёмная тема. Если появится кнопка «Создать набор», нажмите её.',
-              'Откройте «Файлы проекта». Выберите найденные файлы или введите путь, например `design/*.json`. Нажмите «Подключить». Tokenbook удалит неизменённые файлы стартового набора.',
+              'Откройте «Файлы проекта». Выберите найденные файлы или введите путь, например `design/*.json`. Выберите нужные темы из `design/themes/`. Нажмите «Подключить». Tokenbook удалит неизменённые файлы стартового набора.',
               'В «Figma или Tokens Studio» проверьте результат импорта и нажмите «Записать файлы». Если записали их отдельно, подключите через «Файлы проекта».',
               'Выберите «Стили в коде». Укажите папки и нажмите «Найти значения». Проверьте список. Нажмите «Создать токены», чтобы записать значения в `tokens/extracted.json`.',
             ],
@@ -546,9 +546,9 @@ const builtIn = {
             id: 'run',
             title: 'First run',
             steps: [
-              'Install the package in your project with `npm install tokenbook next react@19 react-dom@19`.',
-              'If the project has no `tokenbook.config.json` yet, run `npx tokenbook init`. Open the URL printed in the terminal and choose a language and token source. Add `--terminal` to answer the questions in the terminal.',
-              'If you already have a configuration, run `npx tokenbook dev`. Open the URL printed in the terminal. The default is `http://localhost:3000`.',
+              'Run `npm install --prefix .tokenbook tokenbook` to keep your app dependencies unchanged. In the commands below, replace `npx tokenbook` with `npx --prefix .tokenbook tokenbook`.',
+              'If the project has no `tokenbook.config.json` yet, run `npx --prefix .tokenbook tokenbook init`. Open the URL printed in the terminal and choose a language and token source. Add `--terminal` to answer the questions in the terminal.',
+              'If you already have a configuration, run `npx --prefix .tokenbook tokenbook dev`. Open the URL printed in the terminal. The default is `http://localhost:3000`.',
             ],
           },
           {
@@ -556,7 +556,7 @@ const builtIn = {
             title: 'Choose a token source',
             list: [
               'In Starter set, enter a hex color and choose whether to add a dark theme. If Create the set appears, select it.',
-              'In Project files, select the files found or enter a path such as `design/*.json`. Select Connect. Tokenbook removes unchanged starter files.',
+              'In Project files, select the files found or enter a path such as `design/*.json`. Choose the themes to include from `design/themes/`. Select Connect. Tokenbook removes unchanged starter files.',
               'In Figma or Tokens Studio, check the file list and select Write files. If you saved the files separately, connect them under Project files.',
               'In Styles in code, enter the folders and select Find values. Review the list. Select Create the tokens to write the values to `tokens/extracted.json`.',
             ],

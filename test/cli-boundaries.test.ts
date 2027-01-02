@@ -17,6 +17,22 @@ const bin = resolve('bin/tokenbook.mjs');
 const wizard = '2\nn\nDemo\n2\nfile.json\n0\nn\nn\ny\n';
 const studio = { gap: { type: 'dimension', value: '8px' } };
 
+it('uses the isolated Next installation instead of the host application', async () => {
+  const cwd = await fixture({
+    [config]: { source: ['tokens.json'] },
+    'tokens.json': { x: { $type: 'number', $value: 1 } },
+    'node_modules/next/dist/bin/next.js': 'process.exit(42)',
+    '.tokenbook/node_modules/next/dist/bin/next.js': 'console.log("isolated", process.argv[2])',
+  });
+  const result = spawnSync(process.execPath, [bin, 'dev'], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /isolated dev/);
+});
+
 it('allows a fresh init after fixing invalid, empty or unresolved Tokens Studio input', async () => {
   const cwd = await fixture({ 'notes.txt': 'keep' });
   for (const [input, message] of [

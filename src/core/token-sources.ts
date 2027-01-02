@@ -108,10 +108,12 @@ export async function readTokenSources(
   );
 }
 
-export function themeEntries(config: ResolvedConfig) {
+export function themeEntries(config: Pick<ResolvedConfig, 'themes'>) {
   const entries = Object.entries(config.themes ?? {});
   // JS перечисляет индексные ключи раньше строковых, даже если база записана первой.
-  const base = entries.findIndex(([, files]) => files.length === 0);
+  let base = entries.findIndex(([, files]) => files.length === 0);
+  // Мастер ставит light первой, если отдельной базовой темы нет.
+  if (base === -1) base = entries.findIndex(([name]) => name === 'light');
   if (
     base > 0 &&
     entries

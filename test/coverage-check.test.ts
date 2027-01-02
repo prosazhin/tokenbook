@@ -14,7 +14,7 @@ const summary = {
   results: {
     node: { core: { functions: metric(98), branches: metric(95) } },
     browser: { client: full },
-    union: { all: full, cli: full, next: full },
+    union: { all: full, cli: full, next: full, ui: { branches: metric(90) } },
   },
 };
 
@@ -26,10 +26,12 @@ it('accepts a complete report at the limit and rejects even a drop hidden by rou
   const lower = structuredClone(summary);
   lower.results.node.core.branches = metric(94999, 100000);
   lower.results.browser.client.functions = metric(60);
+  lower.results.union.ui.branches = metric(89999, 100000);
   writeFileSync(join(dir, 'summary.json'), JSON.stringify(lower));
   const result = spawnSync(process.execPath, args, { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /node\.core\.branches below 95%/);
+  assert.match(result.stderr, /union\.ui\.branches below 90%/);
   assert.match(result.stderr, /browser\.client\.functions below/);
 });
 

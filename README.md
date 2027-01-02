@@ -15,6 +15,39 @@ Tokenbook turns [DTCG 2025.10](https://www.designtokens.org/tr/2025.10/format/) 
 
 [Quick start](#quick-start) &nbsp; [Web interface](#web-interface) &nbsp; [CLI](#cli) &nbsp; [Configuration](#configuration) &nbsp; [Publishing](#publishing-a-site) &nbsp; [AI context](#ai-context) &nbsp; [API](#nodejs-api) &nbsp; [Next.js](#nextjs-app-router) &nbsp; [Example](#example) &nbsp; [Development](#development)
 
+## Quick start
+
+[Open a color in pbstyles](https://prosazhin.github.io/pbstyles/en/tokens/?token=color.primary.300). Compare light and dark values, follow a reference to the original color, or copy the CSS variable.
+
+For your own project, use Node.js 22.22.0 or later. Run these commands in an interactive terminal from the project root. npm installs Tokenbook, Next.js and React in a separate `.tokenbook/` directory and leaves your app dependencies unchanged.
+
+```bash
+npm install --prefix .tokenbook tokenbook
+npx --prefix .tokenbook tokenbook init
+```
+
+If you already have `tokenbook.config.json`, replace `init` with `dev`. Open the URL printed in the terminal. The default is `http://localhost:3000`.
+
+- **Existing DTCG tokens.** Choose **Project files** and select your base token folder. For `tokens/*.json`, the wizard suggests themes from `tokens/themes/`. Check their names and paths, turn off any you want to skip, and click **Connect**. For other layouts, edit the [configuration](#configuration).
+- **Starting from scratch.** Choose **Starter set**, pick a base color and click **Create the set**. You can also import tokens or extract values from code.
+
+Open **Tokens** and choose a color. Compare values across themes and copy the CSS variable. To check the files and build the site in `tokenbook-static/`, run these commands in another terminal.
+
+```bash
+npx --prefix .tokenbook tokenbook check
+npx --prefix .tokenbook tokenbook build
+```
+
+## Installation
+
+The examples below use `npx tokenbook` for a project dependency. For a separate installation, use `npx --prefix .tokenbook tokenbook` with the same arguments.
+
+For the API or Next.js integration, install the package in your app. You need Next.js 16.4.6 or later and React and React DOM 19.2 or later within v19.
+
+```bash
+npm install tokenbook
+```
+
 ## What the package does
 
 Tokenbook reads JSON files from your project. The configuration tells it which files to load, how to combine themes, and what to publish. Keep the tokens, rules, and change history in Git alongside the code that uses them.
@@ -26,35 +59,6 @@ Tokenbook reads JSON files from your project. The configuration tells it which f
 | Validate a change or compare it with a release       | Run `check`, `audit`, `usage`, or `diff` in the terminal           |
 | Share documentation                                  | Run `build` for static hosting or mount `tokenbook/next` in an app |
 | Give an AI assistant access to tokens and rules      | Share the generated files or connect an HTTP MCP client            |
-
-## Installation
-
-Use Node.js 22.22.0 or later, Next.js 16.4.6 or later, and React and React DOM 19.2 or later within v19.
-
-```bash
-npm install tokenbook next react@19 react-dom@19
-```
-
-## Quick start
-
-In a project without a Tokenbook configuration, run the following command.
-
-```bash
-npx tokenbook init
-```
-
-In an interactive terminal, this creates `tokenbook.config.json` and starter files, then starts the local site. Open the URL printed in the terminal. Choose existing token files, import a set, generate a palette from a base color, or extract colors, spacing, radii, and font sizes from your code.
-
-**Already have a configuration?** Run `npx tokenbook dev` and open the URL printed in the terminal. The default is `http://localhost:3000`.
-
-Open **Tokens**, select a token, and copy its CSS variable. To check the project and publish the site, run these commands from the project directory.
-
-```bash
-npx tokenbook check
-npx tokenbook build
-```
-
-Upload the contents of `tokenbook-static/` to your host. To serve the build locally without MCP, run `npx tokenbook start --host 127.0.0.1 --port 8080 --no-mcp`.
 
 ## Web interface
 
@@ -147,6 +151,8 @@ Change `brand.500` from `#6366f1` to `#8b5cf6`. Suppose the light theme uses `bu
 - The audit compares contrast by theme and token findings. Review `new`, `existing` and `resolved` issues. Check `uncompared` for missing measurements or disabled checks. Add `--fail-on-new-warnings` to exit with code 1 on new warnings, including a change from `info` to `warning`. Failure to load either project always stops the comparison.
 - Markdown is the default. JSON includes `kind: "impact"`, `format: 1`, `summary`, `themes`, `changes`, unchanged chains in `unchanged`, `usage` and `audit`. Save the report with `--out`. For a regular changelog entry, remove `--impact` and add `--record`.
 
+If your CSS uses `var(--theme-color-primary-300)` for `color.primary.300`, add `"usagePrefixes": ["theme-"]`. A `complete` scan finished without errors. Check `usage.scanned` for the number of files read. Check that it found a known reference to a changed token. Markdown groups identical references on the same line and shows their count. JSON keeps each occurrence.
+
 For Git comparisons, `git` records the base SHA (`base`), the current commit (`head`) and local changes (`dirty`). A null value means the information was unavailable. The editor refreshes **In code** when files in `usage` change. If edits conflict, compare your draft with the file. Keeping a modified settings list replaces the entire list on save.
 
 In a project with Tokenbook installed and a committed `package-lock.json`, use this workflow to compare the branch with the merge base and save both reports as a PR artifact. Comparing a clean checkout with `HEAD` yields no changes.
@@ -182,7 +188,17 @@ jobs:
             ${{ runner.temp }}/impact.json
 ```
 
+By default, new warnings do not fail the build. To fail the PR check on new warnings, add `--fail-on-new-warnings` to the command with `--json`. Add `if: ${{ !cancelled() }}` alongside `uses` in the artifact upload step to keep both reports even when the check fails. The Markdown summary lists new `info` contrast advisories separately. They do not affect the exit code.
+
 ## Configuration
+
+When you connect project files, the wizard looks for a `themes/` subdirectory in the selected folder. Each file name without `.json` becomes a theme name. The `light` theme comes first when present.
+
+For the wizard to detect a theme, use only letters, numbers, hyphens and underscores before `.json`, as in `dark-high.json`. The name `__proto__` is reserved. For other names or folder layouts, set `source` and `themes` manually. Specify contrast pairs in `contrast`.
+
+The wizard remembers your theme selection when you reload the page. If you edit `themes` manually in the config and try to reconnect the files, the wizard stops and asks you to review the themes in Settings. Your changes stay in the config.
+
+When you switch to your own files or extract values from code, the wizard removes only unchanged examples it created, including `rules/index.md`. Your rules and edited examples stay on disk.
 
 Paths in `tokenbook.config.json` are relative to the directory that contains it.
 
@@ -241,6 +257,8 @@ To add a page, put a Markdown file in `pages/`. Keep shared rules in `rules/inde
 Open Settings and Help in `tokenbook dev` to change options and see examples. For all configuration fields, see [`TokenbookConfig`](src/core/types.ts).
 
 ## Publishing a site
+
+To preview the build locally without MCP, run `npx tokenbook start --host 127.0.0.1 --port 8080 --no-mcp`.
 
 Upload `tokenbook-static/` to a static host. If the site lives at a path such as `/docs/`, set `basePath: "/docs"` in the configuration or pass `--base-path /docs` when building.
 
